@@ -29,7 +29,7 @@ idf-component-manager>=3.0,<=3.1.2
 
 # Keep always dev0 for esptool here in order to not reject development releases on local as well pipeline
 # installations. dev0 doesn't have to exist for this to work.
-esptool>=5.3.0.dev0,<6
+esptool>=5.7.0,<6
 
 # bitstring (esptool dependency): 5.0 introduces breaking changes
 bitstring<5
@@ -45,9 +45,9 @@ esp-idf-monitor>=1.11.0,<2
 
 esp-idf-size>=2.0.0,<3.0.0
 
-esp-idf-nvs-partition-gen~=0.3.0
+esp-idf-nvs-partition-gen~=0.4.0
 
-tree-sitter~=0.26
+tree-sitter~=0.27
 tree-sitter-c~=0.24
 
 mcp<2
