@@ -36,11 +36,18 @@ class Artwork:
     def __init__(self, clock, delay=0):
         self.clock, self.delay = clock, delay
         self.calls = []
+        self.titles = []
         self.cancelled = False
+        # Set once the cover on screen was chosen by the playing track's title.
+        self.by_title = False
 
-    def start(self, artist, album, now):
+    def start(self, artist, album, now, title=''):
         self.calls.append(('start', artist, album, now))
+        self.titles.append(title)
         self.clock.advance(self.delay)
+
+    def title_changed(self, title):
+        return self.by_title and title != self.titles[-1]
 
     def retry(self, now):
         self.calls.append(('retry', now))
@@ -292,6 +299,48 @@ class SchedulingTests(unittest.TestCase):
                 value.update()
                 assert value.artwork.calls == [('start', 'Artist', 'Album', start)]
                 assert value.draws == [(start + 650) & 0xffffffff]
+
+    def test_the_playing_title_reaches_the_lookup_with_its_album(self):
+        value, badge, clock, udp = app()
+        value.update()
+        assert value.artwork.calls == [('start', 'Artist', 'Album', 0)]
+        assert value.artwork.titles == ['Song']
+        value.remote.playback.accept(snapshot(album='Album B', title='Song B'), clock.now)
+        value.update()
+        assert value.artwork.calls[-1] == ('start', 'Artist', 'Album B', 0)
+        assert value.artwork.titles == ['Song', 'Song B']
+
+    def test_another_title_restarts_only_a_lookup_that_its_title_decided(self):
+        value, badge, clock, udp = app()
+        value.update()
+        value.remote.playback.accept(snapshot(title='Other song'), clock.now)
+        value.update()
+        # The album is the same and its cover did not depend on the title.
+        assert value.artwork.calls == [('start', 'Artist', 'Album', 0), ('step', 0, True)]
+        # Two albums share this name, so the cover on screen is the first track's.
+        value.artwork.by_title = True
+        value.update()
+        assert value.artwork.calls[-1] == ('start', 'Artist', 'Album', 0)
+        assert value.artwork.titles == ['Song', 'Other song']
+        assert value.last_art_key == ('Artist', 'Album')
+        value.update()
+        assert value.artwork.calls[-1] == ('step', 0, True)
+        assert value.artwork.titles == ['Song', 'Other song']
+
+    def test_a_title_restart_waits_for_an_idle_remote_like_any_other_start(self):
+        value, badge, clock, udp = app()
+        value.update()
+        value.artwork.by_title = True
+        value.remote.playback.accept(snapshot(title='Other song'), clock.now)
+        value.remote._command('STATUS', clock.now)
+        value.update()
+        assert value.artwork.titles == ['Song']
+        state_reply(udp, value.remote, title='Other song')
+        clock.advance(10)
+        value.update()
+        assert value.remote.pending is None
+        assert value.artwork.calls[-1] == ('start', 'Artist', 'Album', 10)
+        assert value.artwork.titles == ['Song', 'Other song']
 
 
 if __name__ == "__main__":

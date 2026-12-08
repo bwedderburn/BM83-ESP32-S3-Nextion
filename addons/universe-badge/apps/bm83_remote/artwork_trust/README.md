@@ -50,6 +50,26 @@ and rejects truncation or a trailer. It never mistakes concatenated DER for a
 single native CA load. The generated file is 127,346 bytes; its SHA256 is
 `f92335a8257776a862cfdb4e675441db344c29d67cc05462dbf1381f7b38a4fb`.
 
+## Hosts
+
+`verified_fetch.py` connects only to the hosts it lists: MusicBrainz, the Cover
+Art Archive, Archive.org and its download servers, Deezer's API and image
+hosts, and Apple's catalog search (`itunes.apple.com`) with its five image
+hosts (`is1-ssl.mzstatic.com` to `is5-ssl.mzstatic.com`). `artwork.py` asks
+Apple's hosts only while its `APPLE_CATALOG` setting is 1 or 2. A host test
+keeps the two files' lists in agreement.
+
+Apple's hosts needed no change to the store. On December 7, 2026 a host PC
+trusting exactly these 118 roots validated all six over TLS 1.2. Each chain ran
+from the leaf through `Apple Public EV Server RSA CA 1 - G1` to
+`DigiCert Global Root G2`, which the store already holds. That checks the store
+from a PC. On the same day one badge, running this adapter from a test folder,
+completed requests to `itunes.apple.com` and `is1-ssl.mzstatic.com`, and to
+`musicbrainz.org`, `coverartarchive.org`, `archive.org` and two of its download
+servers. The adapter completes a request only after the badge's own TLS library
+has validated the chain and the host name. `is2-ssl` to `is5-ssl` were checked
+from the PC only.
+
 ## Upstream code notice and physical release gates
 
 The small `_connect` adaptation comes from Pimoroni's `fetch.py` at commit

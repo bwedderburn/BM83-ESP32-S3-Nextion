@@ -192,6 +192,14 @@ class VerifiedFetchTests(unittest.TestCase):
                              for event in self.events), self.events)
         self.assertEqual(FakeBase.insecure_connections, 0)
 
+    def lookup(self):
+        """artwork.py as a PC loads it: without the badge's own fetch module."""
+        spec = importlib.util.spec_from_file_location("badge_artwork_hosts", APP / "artwork.py")
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"fetch": None}):
+            spec.loader.exec_module(module)
+        return module
+
     def test_cached_required_context_uses_exact_project_ca_before_dns(self):
         first, second = self.request(), self.request("coverartarchive.org")
         self.assertEqual(len(self.tls.contexts), 1)
@@ -351,6 +359,45 @@ class VerifiedFetchTests(unittest.TestCase):
             with self.subTest(host=host, tls=use_tls, size=max_bytes, timeout=timeout):
                 with self.assertRaisesRegex(ValueError, "bounded fetch"):
                     self.module.create(host, use_tls, max_bytes, timeout)
+        self.assert_no_network()
+
+    def test_every_host_the_lookup_may_ask_is_approved_here_and_no_other(self):
+        # artwork.py decides which addresses a lookup may ask and this module
+        # which hosts may be connected to. A host that only one of them knows
+        # would be asked and never reached, or approved and never asked.
+        lookup = self.lookup()
+        images = tuple("is%d-ssl.mzstatic.com" % shard for shard in range(1, 6))
+        self.assertEqual(sorted(self.module.HOSTS),
+                         sorted(lookup.HOSTS + ("itunes.apple.com",) + images))
+        for host in self.module.HOSTS + ("ia801.archive.org",):
+            self.assertTrue(self.module._allowed_host(host), host)
+        for setting in (1, 2):
+            with patch.object(lookup, "APPLE_CATALOG", setting):
+                self.assertTrue(lookup._allowed_url("https://itunes.apple.com/search?term=a", True))
+                for host in images:
+                    self.assertTrue(lookup._allowed_url(
+                        "https://%s/image/thumb/Music/a.jpg/250x250bb.jpg" % host, False), host)
+        with patch.object(lookup, "APPLE_CATALOG", 2):
+            for host in ("is0-ssl.mzstatic.com", "is6-ssl.mzstatic.com", "is10-ssl.mzstatic.com",
+                         "a1.mzstatic.com", "mzstatic.com", "music.apple.com", "apple.com",
+                         "www.apple.com", "itunes.apple.com.", "ITUNES.APPLE.COM",
+                         "itunes.apple.com.evil.example", "evil.example"):
+                self.assertFalse(self.module._allowed_host(host), host)
+                for path in ("/search?term=a", "/image/thumb/Music/a.jpg/250x250bb.jpg"):
+                    self.assertFalse(lookup._allowed_url("https://" + host + path), host + path)
+        self.assert_no_network()
+
+    def test_every_size_and_timeout_the_lookup_asks_for_is_accepted_here(self):
+        # The lookup's own tests stand in for this module with one that takes
+        # any size. On the badge, a limit above this module's bound would fail
+        # every request that uses it.
+        lookup = self.lookup()
+        for name in ("MAX_JSON", "MAX_MB_JSON", "MAX_APPLE_JSON", "MAX_JPEG"):
+            with self.subTest(limit=name):
+                core = self.module.create("musicbrainz.org", True, getattr(lookup, name),
+                                          lookup.FETCH_TIMEOUT_SECONDS)
+                self.assertEqual((core.max_bytes, core.timeout),
+                                 (getattr(lookup, name), lookup.FETCH_TIMEOUT_SECONDS))
         self.assert_no_network()
 
     def test_clock_recovery_is_bounded_with_backoff_and_tick_wrap(self):

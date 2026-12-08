@@ -847,6 +847,648 @@ class ArtworkTests(unittest.TestCase):
         second = dict(group, id="87654321-1234-1234-1234-123456789abc")
         self.assertIsNone(artwork._match_group({"count": 2, "release-groups": [group, second]}, "Artist", "Album"))
 
+    # The rules below restate the CrowPanel firmware's matching rules for the
+    # badge. Their cases follow that firmware's host tests in
+    # tests/crowpanel_host/artwork_matching_test.cpp and
+    # tests/crowpanel_host/artwork_apple_catalog_test.cpp.
+
+    def test_names_compare_exactly_after_case_spacing_and_typographic_marks(self):
+        for value, expected in (
+                ("  The   ALBUM\t", "the album"),
+                # Only ASCII letters change case; every other letter is kept as it is.
+                ("ÉTÉ", "ÉtÉ"),
+                ("Don’t “Stop”", "don't \"stop\""),
+                ("‘Tis", "'tis"),
+                ("A‐B‑C‒D–E—F−G", "a-b-c-d-e-f-g"),
+                ("Wait…", "wait..."),
+                ("a​b⁠c﻿d", "abcd"),
+                ("a b　c d e f g h", "a b c d e f g h"),
+                ("\x7fa\x85\x00b\x1f", "a b"),
+                ("", ""), (" \t\n", "")):
+            self.assertEqual(artwork._normal(value), expected, repr(value))
+        # An apostrophe inside a word is not part of a name's identity.
+        for value, expected in (
+                ("Dream's", "dreams"), ("Dream’s", "dreams"), ("'Tis", "'tis"),
+                ("Rock 'n' Roll", "rock 'n' roll"), ("Guns N' Roses", "guns n' roses"),
+                ("O''Brien", "o''brien"), ("été's", "été's")):
+            self.assertEqual(artwork._identity(value), expected, repr(value))
+
+    def test_only_a_trailing_remaster_note_is_dropped_from_a_name(self):
+        for value in ("Album (2011 Remaster)", "Album [Remastered 2009]", "Album - Remastered",
+                      "Album (Remaster)", "Album - 2011 Remaster", "ALBUM  (Remastered  1999)"):
+            self.assertEqual(artwork._normal(value, True), "album", value)
+        for value in ("Album (Live)", "Album (Deluxe)", "Album (2011 Remastered Live)",
+                      "Album (1800 Remaster)", "Album (Remaster", "Album Remastered",
+                      "Album(Remastered)", "(Remastered)", "Remastered",
+                      "Album (20111 Remaster)", "Album (Remastered) x"):
+            self.assertEqual(artwork._normal(value, True), artwork._normal(value), value)
+        self.assertEqual(artwork._normal("Album (2011 Remaster)"), "album (2011 remaster)")
+
+    def test_edition_words_are_a_closed_list_with_years_and_ordinals(self):
+        for word in ("deluxe", "edition", "version", "expanded", "bonus", "track", "tracks",
+                     "anniversary", "reissue", "special", "super", "standard", "legacy",
+                     "collector's", "collectors", "explicit", "clean", "remaster", "remastered",
+                     "1st", "2nd", "3rd", "4th", "6th", "9th", "19th", "20th", "25th", "90th",
+                     "99th", "100th", "999th", "1900", "1999", "2011", "2099"):
+            self.assertTrue(artwork._edition_word(word), word)
+        # These name other recordings, with covers of their own, or are no words at all.
+        for word in ("live", "acoustic", "remix", "demo", "instrumental", "mono", "stereo",
+                     "soundtrack", "taylor's", "taylors", "encore", "ep", "single", "sessions",
+                     "unplugged", "", "Deluxe", "DELUXE", "deluxe,", "deluxe-edition",
+                     "editions", "remasters", "th", "st", "20", "20t", "20thh", "1000th",
+                     "x0th", "-1st", "1899", "2100", "199", "19999", "20x1", "and", "end",
+                     "nth", "xth", "1xth", "12xth", "x1th", "1/th", "1:th", "/th", ":th"):
+            self.assertFalse(artwork._edition_word(word), word)
+
+    def test_one_trailing_edition_group_is_removed_and_nothing_else(self):
+        for album, base in (
+                ("diamond eyes (deluxe)", "diamond eyes"),
+                ("white pony (20th anniversary deluxe edition)", "white pony"),
+                ("x [deluxe edition]", "x"), ("x (collector's edition)", "x"),
+                ("x (super deluxe)", "x"), ("x (bonus track version)", "x"),
+                ("x (2011 remaster)", "x"), ("x [explicit]", "x"),
+                ("ac/dc: live, 'again' (special edition)", "ac/dc: live, 'again'"),
+                ("x (live) [deluxe]", "x (live)")):
+            self.assertEqual(artwork._strip_edition(album), base, album)
+        for album in ("mtv unplugged in new york (live acoustic)", "x (deluxe live)",
+                      "x (taylor's version)", "x (deluxe, remastered)", "x (Deluxe)",
+                      "(deluxe)", " (deluxe)", "x(deluxe)", "album(deluxe)", "x (deluxe) y", "x deluxe",
+                      "x - deluxe", "x (deluxe", "x deluxe)", "x [deluxe)", "x (deluxe]",
+                      "x ()", "x ( deluxe)", "x (deluxe )", "x (deluxe  edition)",
+                      "x (deluxe (remastered))", "x ((deluxe))", "", ")", "x)"):
+            self.assertIsNone(artwork._strip_edition(album), album)
+        # Stores stack two such groups at most.
+        for album, expected in (
+                ("supernatural (remastered) [bonus track version]", ("supernatural", 2)),
+                ("x (deluxe) (deluxe) (deluxe)", ("x (deluxe)", 2)),
+                ("1989 (taylor's version) [deluxe]", ("1989 (taylor's version)", 1)),
+                ("x (deluxe) (live)", ("x (deluxe) (live)", 0)),
+                ("(deluxe) [remastered]", ("(deluxe)", 1)), ("x", ("x", 0))):
+            self.assertEqual(artwork._strip_editions(album), expected, album)
+
+    def test_the_looser_musicbrainz_search_is_built_only_from_plain_words(self):
+        query = artwork._fallback_query
+        words = 'releasegroup:(at AND the AND dreams~1 AND edge~1) AND artist:"Chimp Spanner"'
+        self.assertEqual(query("Chimp Spanner", "At the Dreams Edge"), words)
+        self.assertEqual(query("Chimp Spanner", "At the Dream’s Edge"), words)
+        self.assertEqual(
+            query('A "Quoted" \\ Artist', "Some Album"),
+            'releasegroup:(some~1 AND album~1) AND artist:"A \\"Quoted\\" \\\\ Artist"')
+        self.assertEqual(query("Artist", "Some Song - Single"),
+                         'releasegroup:(some~1 AND song~1) AND artist:"Artist"')
+        # Where a store's label was removed, the base title is searched exactly.
+        for artist, album, expected in (
+                ("Deftones", "Diamond Eyes (Deluxe)",
+                 'releasegroup:"diamond eyes" AND artist:"Deftones"'),
+                ("Santana", "Supernatural (Remastered) [Bonus Track Version]",
+                 'releasegroup:"supernatural" AND artist:"Santana"'),
+                ("AC/DC", "Back in Black (Deluxe Edition)",
+                 'releasegroup:"back in black" AND artist:"AC/DC"'),
+                ("Artist", "Album (Encore Edition)", 'releasegroup:"album" AND artist:"Artist"'),
+                # A label after an edition group, and a labelled title whose
+                # letters the word search could not take.
+                ("Artist", "Song (Deluxe) - Single", 'releasegroup:"song" AND artist:"Artist"'),
+                ("Artist", "Señorita - Single", 'releasegroup:"señorita" AND artist:"Artist"')):
+            self.assertEqual(query(artist, album), expected, album)
+        # The most words one search may hold, and a remaster note, which an
+        # album's identity leaves out before the words are taken.
+        self.assertEqual(query("Artist", "a b c d e f g h"),
+                         'releasegroup:(a AND b AND c AND d AND e AND f AND g AND h)'
+                         ' AND artist:"Artist"')
+        self.assertEqual(query("Artist", "Album (2011 Remaster)"),
+                         'releasegroup:(album~1) AND artist:"Artist"')
+        for album in ("", "a b c d e f g h i", "AC/DC", "At-the-Dreams", "Album (Live)",
+                      "Album OR artist:Other", "'Album'", "Album'", "Alb''um",
+                      "アルバム", "x" * 385):
+            self.assertIsNone(query("Artist", album), album)
+        for artist in ("Various Artists", "Artist\nOther", "a" * 370):
+            self.assertIsNone(query(artist, "Album"), artist)
+
+    def test_a_search_score_is_read_only_as_a_number_from_0_to_100(self):
+        for value, expected in ((100, 100), (95, 95), (0, 0), ("100", 100), ("95", 95),
+                                ("7", 7), ("0", 0)):
+            self.assertEqual(artwork._score(value), expected, repr(value))
+        for value in (101, -1, True, False, None, 95.0, "101", "095", "00", "", "1000",
+                      "9 5", "+95", "-0", " 95", [95]):
+            self.assertIsNone(artwork._score(value), repr(value))
+
+    def test_a_cut_short_page_names_groups_only_when_none_that_counts_can_be_missing(self):
+        def page(scores, count=9):
+            return {"count": count, "release-groups": [{"score": score} for score in scores]}
+
+        # Nine groups matched and eight came back, in descending score.
+        for scores in ([100, 91, 91, 85, 81, 81, 81, 81], [100] * 7 + [92], [100] * 7 + [94],
+                       [100] * 7 + [0], ["100"] * 7 + ["94"]):
+            self.assertEqual(len(artwork._mb_groups(page(scores))), 8, scores)
+        for scores in ([100] * 8, [100] * 7 + [96], [100] * 7 + [95], [101] + [90] * 7,
+                       [90, 91] + [80] * 6, [100] * 7 + [None], [100] * 6 + ["x", 80]):
+            self.assertIsNone(artwork._mb_groups(page(scores)), scores)
+        # A complete page is taken as it is.
+        self.assertEqual(len(artwork._mb_groups(page([100] * 8, 8))), 8)
+        self.assertEqual(artwork._mb_groups(page([], 0)), [])
+        for data in (page([100], 3), page([100] * 8, 7), page([], -1), page([100], "1"),
+                     page([100], True), {"count": 1}, {"count": 1, "release-groups": {}},
+                     {"release-groups": []}, [], None, "page"):
+            with self.assertRaises(ValueError, msg=repr(data)):
+                artwork._mb_groups(data)
+
+    def test_one_release_group_must_carry_the_artist_and_the_album(self):
+        first = "a1234567-1234-1234-1234-123456789abc"
+        second = "b1234567-1234-1234-1234-123456789abc"
+        absent = object()
+
+        def group(ident=first, title="Album", artist="Artist", primary="Album",
+                  secondary=absent, score=100):
+            item = {"id": ident, "title": title, "score": score, "primary-type": primary,
+                    "artist-credit": [{"name": artist, "artist": {"name": artist}}]}
+            if secondary is not absent:
+                item["secondary-types"] = secondary
+            return item
+
+        def select(groups, album="Album", artist="Artist"):
+            return artwork._select_group(groups, artist, album)
+
+        self.assertEqual(select([group()]), first)
+        self.assertEqual(select([group()], "album  ", " ARTIST "), first)
+        self.assertEqual(select([group(ident=first.upper())]), first)
+        self.assertEqual(select([group(score="96"), group(score=95)]), first)
+        self.assertEqual(select([group(score=95)]), first)
+        self.assertEqual(select([None, "group", [], group(secondary=[])]), first)
+        for item in (group(score=94), group(score=None), group(score="095"),
+                     group(ident="not-an-id"),
+                     group(ident="00000000-0000-0000-0000-000000000000"),
+                     group(artist="Another artist"), group(title="Album II"),
+                     group(title=5), group(title="x" * 385),
+                     group(secondary=["Compilation"]), group(secondary=["Live", "Compilation"]),
+                     # A value that is no list cannot show the group is no compilation.
+                     group(secondary="Live"), group(secondary=None), group(secondary={})):
+            self.assertIsNone(select([item]), repr(item))
+        self.assertIsNone(select([group(artist="Various Artists")], artist="Various Artists"))
+        self.assertIsNone(select([group(title=" ")], " "))
+
+        # An Album often shares its title with its own Single or live set. The
+        # one plain group of the wanted type decides; two of them decide nothing.
+        self.assertEqual(select([group(second, primary="Single"), group()]), first)
+        self.assertEqual(select([group(second, secondary=["Live"]), group()]), first)
+        self.assertIsNone(select([group(), group(second)]))
+        self.assertIsNone(select([group(primary="Single"), group(second, primary="EP")]))
+
+        # A store's own label names the release type that the base title needs.
+        self.assertEqual(select([group(title="Song", primary="Single")], "Song - Single"), first)
+        self.assertEqual(select([group(title="Song - Single")], "Song - Single"), first)
+        self.assertIsNone(select([group(title="Song")], "Song - Single"))
+        self.assertEqual(select([group(title="X", primary="EP")], "X - EP"), first)
+        self.assertEqual(select([group()], "Album (Encore Edition)"), first)
+        self.assertIsNone(select([group(primary="Single")], "Album (Encore Edition)"))
+        self.assertEqual(select([group(second, title="Song"), group(title="Song", primary="Single")],
+                                "Song - Single"), first)
+        # The base title with the type the label names decides, also beside an
+        # album that carries the label in its own title.
+        self.assertEqual(select([group(second, title="Song - Single"),
+                                 group(title="Song", primary="Single")], "Song - Single"), first)
+
+        # A packaging label is looked past for the album itself, and for no
+        # Single, live set or remix album that shares the base title.
+        deluxe = "Diamond Eyes (Deluxe)"
+        self.assertEqual(select([group(title="Diamond Eyes")], deluxe), first)
+        self.assertEqual(select([group(title="Diamond Eyes", primary="EP")], deluxe), first)
+        self.assertEqual(select([group(second, "Diamond Eyes", primary="Single"),
+                                 group(title="Diamond Eyes")], deluxe), first)
+        for other in (group(title="Diamond Eyes", primary="Single"),
+                      group(title="Diamond Eyes", primary="Broadcast"),
+                      group(title="Diamond Eyes", primary=None),
+                      group(title="Diamond Eyes", secondary=["Live"]),
+                      group(title="Diamond Eyes", secondary=["Remix"])):
+            self.assertIsNone(select([other], deluxe), repr(other))
+        self.assertEqual(select([group(title="Song", primary="Single")],
+                                "Song (Deluxe) - Single"), first)
+        self.assertIsNone(select([group(title="Song")], "Song (Deluxe) - Single"))
+        # Only edition words are looked past: "Taylor's Version" is part of the title.
+        swift = "1989 (Taylor's Version) [Deluxe]"
+        self.assertEqual(select([group(second, "1989"),
+                                 group(title="1989 (Taylor’s version)", score=96)], swift), first)
+        self.assertIsNone(select([group(title="1989")], swift))
+        self.assertEqual(select([group(title="Supernatural")],
+                                "Supernatural (Remastered) [Bonus Track Version]"), first)
+        self.assertEqual(select([group(title="X")], "X (Deluxe) [Expanded]"), first)
+        self.assertIsNone(select([group(title="X")], "X (Deluxe) [Expanded] (Reissue)"))
+        self.assertEqual(select([group(title="X (Deluxe)")], "X (Deluxe) [Expanded] (Reissue)"),
+                         first)
+        # A remaster note counts for nothing on either side.
+        self.assertEqual(select([group()], "Album (2011 Remaster)"), first)
+        self.assertEqual(select([group(title="Album (Remastered)")]), first)
+
+    def test_an_artist_credit_names_the_artist_directly_or_by_an_owned_name(self):
+        # The cases of the firmware's artwork_artist_aliases_test.cpp and
+        # artwork_artist_credit_test.cpp, for one credit as MusicBrainz sends it.
+        owner = "1cbd7faf-938f-4c10-aeb1-426e83d38407"
+        canonical, requested = "Jakub Żytecki", "Jakub Zytecki"
+        absent = object()
+
+        def credit(name=canonical, own=canonical, ident=owner, aliases=absent):
+            artist = {}
+            if own is not absent:
+                artist["name"] = own
+            if ident is not absent:
+                artist["id"] = ident
+            if aliases is not absent:
+                artist["aliases"] = aliases
+            entry = {"artist": artist}
+            if name is not absent:
+                entry["name"] = name
+            return [entry]
+
+        def hint(name=requested, kind="Search hint"):
+            return {"name": name} if kind is absent else {"name": name, "type": kind}
+
+        matches = artwork._artist_credit_matches
+
+        # The credited name decides on its own: no id and no alias list is read.
+        self.assertTrue(matches(credit("Credit", "Canonical", absent), "Credit"))
+        self.assertTrue(matches(credit("Credit", "Canonical", "invalid", 5), " CREDIT "))
+        self.assertTrue(matches(credit("Credit", "Canonical", absent, [None] * 99), "Credit"))
+        self.assertTrue(matches([{"name": "Credit"}], "Credit"))
+        self.assertTrue(matches([{"name": "Credit", "artist": 5}], "Credit"))
+        # An artist with many aliases is matched like any other.
+        crowd = [hint("Alias %d" % number, "Artist name") for number in range(57)]
+        self.assertTrue(matches(credit("Taylor Swift", "Taylor Swift", owner, crowd), "Taylor Swift"))
+        # Without a credited name the artist's own name decides.
+        self.assertTrue(matches(credit(absent, "Canonical", absent), " canonical "))
+        self.assertTrue(matches(credit(5, "Canonical", absent), "Canonical"))
+        self.assertFalse(matches(credit(absent, "Canonical", absent), "Credit"))
+        # Under a different credit the artist's own name needs the artist's id.
+        for ident in (absent, None, 5, "", "invalid", "../../id",
+                      "00000000-0000-0000-0000-000000000000"):
+            self.assertFalse(matches(credit("Credit", "Canonical", ident), "Canonical"), repr(ident))
+        self.assertTrue(matches(credit("Credit", "Canonical", owner), " canonical "))
+        self.assertFalse(matches(credit("", "Canonical", owner), "Canonical"))
+        self.assertFalse(matches(credit("Various Artists", "Canonical", owner), "Canonical"))
+        # Exactly one credit, and never a generic name.
+        self.assertFalse(matches([], "Credit"))
+        self.assertFalse(matches([5], "Credit"))
+        self.assertFalse(matches(None, "Credit"))
+        self.assertFalse(matches(credit("Credit") * 2, "Credit"))
+        self.assertFalse(matches(credit("Various Artists", "Various Artists"), "Various Artists"))
+        self.assertFalse(matches(credit("Credit"), ""))
+        self.assertFalse(matches(credit("Bad\nName", "Bad\nName"), "Bad\nName"))
+
+        # An alias is exact, and counts only beside its artist's id.
+        self.assertFalse(matches(credit(), requested))
+        self.assertTrue(matches(credit(aliases=[hint()]), requested))
+        self.assertTrue(matches(credit(aliases=[hint()]), "JAKUB  ZYTECKI"))
+        self.assertTrue(matches(credit(absent, aliases=[hint()]), requested))
+        self.assertFalse(matches(credit(aliases=[hint("Jakub Zytecki Tribute", "Artist name")]), requested))
+        # No letter is transliterated: the accented name is another name.
+        self.assertFalse(matches(credit(aliases=[hint(canonical, "Artist name")]), requested))
+        for ident in (absent, None, 5, "", "invalid", "../../id",
+                      "00000000-0000-0000-0000-000000000000"):
+            self.assertFalse(matches(credit(ident=ident, aliases=[hint()]), requested), repr(ident))
+        for kind in (absent, None, "Artist name", "Legal name", "Search hint"):
+            self.assertTrue(matches(credit(aliases=[hint(kind=kind)]), requested), repr(kind))
+        for kind in ("", "artist name", "Artist name ", "Other", "Unknown type", 5, [],
+                     "Search hint\x00tail"):
+            self.assertFalse(matches(credit(aliases=[hint(kind=kind)]), requested), repr(kind))
+        # The whole list must be well formed, also after the matching entry.
+        for other in (5, None, [], {}, {"type": "Artist name"}, hint(None), hint(5), hint(""),
+                      hint("   "), hint("Various Artists"), hint("Unknown Artist"),
+                      hint("Bad\nName"), hint("Jakub Zytecki\x00tail"), hint("x\ud800"),
+                      hint("x" * 385), hint("Other", "Unknown")):
+            self.assertFalse(matches(credit(aliases=[hint(), other]), requested), repr(other))
+            self.assertFalse(matches(credit(aliases=[other, hint()]), requested), repr(other))
+        for aliases in (None, 5, {}, [], "Jakub Zytecki"):
+            self.assertFalse(matches(credit(aliases=aliases), requested), repr(aliases))
+        # 16 aliases at most.
+        many = [hint("Other", None)] * 15 + [hint()]
+        self.assertTrue(matches(credit(aliases=many), requested))
+        self.assertFalse(matches(credit(aliases=[hint("Other", None)] + many), requested))
+        # The names beside an alias must be names themselves.
+        for own in (absent, None, 5, "", "Various Artists", "Bad\nName", "x\udfff", "x" * 385):
+            self.assertFalse(matches(credit(own, own, aliases=[hint()]), requested), repr(own))
+        self.assertFalse(matches(credit("Bad\nName", aliases=[hint()]), requested))
+        for bad in ("Bad\nName", "x\ud800", "x" * 385, "Unknown Artist", "  "):
+            self.assertFalse(matches(credit(aliases=[hint(bad)]), bad), repr(bad))
+
+        # The other guards still apply to a group whose artist matched by alias.
+        group = {"id": "14add676-8dba-44e2-80fe-84b11d20b32a", "score": 100,
+                 "title": "Nothing Lasts, Nothing’s Lost", "primary-type": "Album",
+                 "artist-credit": credit(aliases=[hint()])}
+        album = "Nothing Lasts, Nothing's Lost"
+        self.assertEqual(artwork._select_group([group], requested, album), group["id"])
+        for change in ({"score": 94}, {"secondary-types": ["Compilation"]},
+                       {"title": "Different Album"}, {"id": "invalid"},
+                       {"artist-credit": credit(aliases=[hint()]) * 2},
+                       {"artist-credit": credit()}):
+            self.assertIsNone(artwork._select_group([dict(group, **change)], requested, album),
+                              repr(change))
+        self.assertIsNone(artwork._select_group([group, dict(group, id=owner)], requested, album))
+
+    def test_apple_search_words_are_the_players_own_spelling(self):
+        term = artwork._apple_term
+        self.assertEqual(term("Deftones", "Diamond Eyes (Deluxe)", "Prince"),
+                         "Deftones Prince Diamond Eyes (Deluxe)")
+        self.assertEqual(term("Deftones", "Diamond Eyes (Deluxe)"),
+                         "Deftones Diamond Eyes (Deluxe)")
+        self.assertEqual(term("Sigur Rós", "( )", "Vaka"), "Sigur Rós Vaka ( )")
+        for artist, album, title in (
+                ("Various Artists", "Album", "Song"), (" various ", "Album", None),
+                ("", "Album", None), ("Artist", "  ", None), ("Artist", "", "Song"),
+                ("Artist\x00", "Album", None), ("Artist", "Al\x1fbum", None),
+                ("Artist", "Album", "So\x7fng"), ("Artist", "Album", " "),
+                ("Artist", "Album", ""), ("Artist", "Album", 5), (5, "Album", None),
+                ("Artist", "Al\ud800bum", None), ("Artist", "x" * 385, None)):
+            self.assertIsNone(term(artist, album, title), repr((artist, album, title)))
+        # 384 bytes of words at most, so that the search address always fits.
+        album = "!" + "é" * 190
+        self.assertEqual(len(term("é", album).encode("utf-8")), artwork.MAX_TEXT)
+        self.assertIsNone(term("é", album + "!"))
+        self.assertIsNone(term("é", album, "x"))
+
+    def test_text_is_sent_percent_encoded_byte_by_byte(self):
+        self.assertEqual(artwork._url_encode("AZaz09-_.~"), "AZaz09-_.~")
+        self.assertEqual(artwork._url_encode("a b&c=d/e?f#g%h+i"),
+                         "a%20b%26c%3Dd%2Fe%3Ff%23g%25h%2Bi")
+        self.assertEqual(artwork._url_encode("é÷ア"), "%C3%A9%C3%B7%E3%82%A2")
+        self.assertEqual(artwork._url_encode('"\\\n(x)'), "%22%5C%0A%28x%29")
+
+    def test_generic_artists_and_unsafe_text_name_nothing(self):
+        for artist in ("", "various artists", "various", "unknown artist", "[unknown]"):
+            self.assertTrue(artwork._generic_artist(artist), artist)
+        for artist in ("various artist", "the various", "unknown", "artist"):
+            self.assertFalse(artwork._generic_artist(artist), artist)
+        for value in ("", "Artist", "éア", "x" * 384, "a b c"):
+            self.assertTrue(artwork._safe_text(value), repr(value))
+        for value in (None, 5, b"Artist", "x" * 385, "a\x00b", "a\nb", "a\x1fb", "a\x7fb",
+                      "a\x9fb", "a\ud800b", "a\udfffb"):
+            self.assertFalse(artwork._safe_text(value), repr(value))
+
+    def test_apple_search_addresses_are_exact(self):
+        endpoint = "https://itunes.apple.com/search?"
+        request = endpoint + "media=music&entity=song&country=US&limit=25&term="
+        valid = artwork._apple_search_url
+        self.assertTrue(valid(request + "Deftones%20Prince%20Diamond%20Eyes%20%28Deluxe%29"))
+        self.assertTrue(valid(endpoint + "term=AZaz09-_.~%C3%B7&x=y"))
+        self.assertTrue(valid(endpoint))
+        for url in (None, 5, "", "http://itunes.apple.com/search?term=a",
+                    "HTTPS://itunes.apple.com/search?term=a",
+                    "https://ITUNES.APPLE.COM/search?term=a",
+                    "https://itunes.apple.com/Search?term=a", "https://itunes.apple.com/search",
+                    "https://itunes.apple.com/search/?term=a",
+                    "https://itunes.apple.com/search#term=a",
+                    "https://itunes.apple.com/lookup?id=1099846321",
+                    "https://itunes.apple.com//search?term=a",
+                    "https://itunes.apple.com./search?term=a",
+                    "https://itunes.apple.com:443/search?term=a",
+                    "https://user@itunes.apple.com/search?term=a",
+                    "https://itunes.apple.com@evil.example/search?term=a",
+                    "https://itunes.apple.com.evil.example/search?term=a",
+                    "https://music.apple.com/search?term=a",
+                    "https://evil.example/https://itunes.apple.com/search?term=a",
+                    " https://itunes.apple.com/search?term=a", "itunes.apple.com/search?term=a"):
+            self.assertFalse(valid(url), repr(url))
+        # After the endpoint: unreserved characters, "%", "=" and "&" only.
+        for text in (" ", "+", "#", "?", "/", "\\", "\"", "'", "(", ")", ",", ":", ";", "@", "!",
+                     "$", "*", "<", ">", "[", "]", "{", "}", "|", "^", "`", "\n", "\r", "\t",
+                     "\x7f", "é"):
+            for url in (endpoint + "term=a" + text, endpoint + text + "term=a",
+                        endpoint + "term=a" + text + "b&limit=25"):
+                self.assertFalse(valid(url), repr(url))
+        longest = endpoint + "term=" + "a" * (artwork.MAX_URL - len(endpoint) - 5)
+        self.assertEqual(len(longest), 1536)
+        self.assertTrue(valid(longest))
+        self.assertFalse(valid(longest + "a"))
+        self.assertFalse(valid(longest + "a" * 4096))
+        # The words themselves are no address until they are encoded, and the
+        # longest words the app accepts still fit with every byte escaped.
+        words = artwork._apple_term("Deftones", "Diamond Eyes (Deluxe)", "Prince")
+        self.assertFalse(valid(request + words))
+        self.assertTrue(valid(request + artwork._url_encode(words)))
+        words = artwork._apple_term("é", "!" + "é" * 190)
+        longest = request + artwork._url_encode(words)
+        self.assertEqual(len(longest), len(request) + 3 * artwork.MAX_TEXT)
+        self.assertTrue(valid(longest))
+        with patch.object(artwork, "APPLE_CATALOG", 2):
+            self.assertTrue(artwork._allowed_url(longest, True))
+
+    def test_apple_cover_addresses_are_exact(self):
+        thumb = "https://is1-ssl.mzstatic.com/image/thumb/"
+        valid = artwork._apple_art_url
+        for path in ("a/100x100bb.jpg", "a/250x250bb.jpg", "A.b_c-d/0/e.rgb.jpg/250x250bb.jpg",
+                     ".hidden/a./100x100bb.jpg", "600x600bb.jpg/100x100bb.jpg",
+                     "Features115/v4/f0/31/b2/f031b2b2-bcf0-6102-426f-e0b2c7437415/"
+                     "dj.vrgpwamf.jpg/100x100bb.jpg"):
+            self.assertTrue(valid(thumb + path), path)
+        for shard in "12345":
+            self.assertTrue(valid(thumb.replace("is1", "is" + shard) + "a/100x100bb.jpg"), shard)
+        for shard in "069aS-.":
+            self.assertFalse(valid(thumb.replace("is1", "is" + shard) + "a/100x100bb.jpg"), shard)
+        # Scheme, credentials, port, host look-alikes and other trees of the image host.
+        for url in (None, 5, "", thumb,
+                    "http://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "HTTPS://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https:/is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "//is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    " https://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com.evil.example/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com@evil.example/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://user@is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://user:secret@is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com:443/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com./image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://IS1-SSL.MZSTATIC.COM/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.net/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is10-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://a1.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://evil.example/is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://evil.example/?https://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg"
+                    "/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com/image/pf/us/r30/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com/image/Thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com/image/thumbs/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com//image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com/Music/a.jpg/100x100bb.jpg",
+                    "https://is1-ssl.mzstatic.com/100x100bb.jpg"):
+            self.assertFalse(valid(url), repr(url))
+        for path in (
+                # No path, or a path that is not plain segments.
+                "100x100bb.jpg", "/100x100bb.jpg", "/Music/a.jpg/100x100bb.jpg",
+                "Music/a.jpg//100x100bb.jpg", "Music//a.jpg/100x100bb.jpg",
+                "Music/../a.jpg/100x100bb.jpg", "../a.jpg/100x100bb.jpg",
+                "Music/a.jpg/../100x100bb.jpg", "../../search/100x100bb.jpg",
+                "Music/a..jpg/100x100bb.jpg", "../100x100bb.jpg", "Music/.../100x100bb.jpg",
+                # Escapes, queries, fragments and every other character.
+                "Music/a%2Fb.jpg/100x100bb.jpg", "Music/%2e%2e/a.jpg/100x100bb.jpg",
+                "Music/a.jpg%00/100x100bb.jpg", "Music/a.jpg?x=1/100x100bb.jpg",
+                "Music/a.jpg#x/100x100bb.jpg", "Music/a b.jpg/100x100bb.jpg",
+                "Music\\a.jpg/100x100bb.jpg", "Music/a@b.jpg/100x100bb.jpg",
+                "Music/a:b.jpg/100x100bb.jpg", "Music/a+b.jpg/100x100bb.jpg",
+                "Music/a,b.jpg/100x100bb.jpg", "Music/a~b.jpg/100x100bb.jpg",
+                "Music/a;b.jpg/100x100bb.jpg", "Music/a=b.jpg/100x100bb.jpg",
+                "Music/a&b.jpg/100x100bb.jpg", "Music/a\nb.jpg/100x100bb.jpg",
+                "Music/a\x7f.jpg/100x100bb.jpg", "Music/é.jpg/100x100bb.jpg",
+                # Other sizes and suffixes, or anything after the suffix.
+                "Music/a.jpg/100x100bb.png", "Music/a.jpg/100x100cc.jpg",
+                "Music/a.jpg/250x250bb-80.jpg", "Music/a.jpg/100x100bb-80.jpg",
+                "Music/a.jpg/600x600bb.jpg", "Music/a.jpg/1000x1000bb.jpg",
+                "Music/a.jpg/1100x100bb.jpg", "Music/a.jpg/100x250bb.jpg",
+                "Music/a.jpg/250x100bb.jpg", "Music/a.jpg/100x100.jpg",
+                "Music/a.jpg/100x100bb.jpeg", "Music/a.jpg/100x100bb.webp",
+                "Music/a.jpg/100x100BB.jpg", "Music/a.jpg/100X100bb.jpg",
+                "Music/a.jpg/100x100bb.JPG", "Music/a.jpg/100x100bb.jpg/",
+                "Music/a.jpg/100x100bb.jpg?x=1", "Music/a.jpg/100x100bb.jpg#f",
+                "Music/a.jpg/100x100bb.jpg%00", "Music/a.jpg/100x100bb.jpg\n",
+                "Music/a.jpg/100x100bb.jpg ", "Music/a.jpg/", "Music/a.jpg", ""):
+            self.assertFalse(valid(thumb + path), repr(path))
+        longest = thumb + "a" * (512 - len(thumb) - 14) + "/100x100bb.jpg"
+        self.assertEqual(len(longest), 512)
+        self.assertTrue(valid(longest))
+        # A longer address is never read as its first 512 characters.
+        for url in (longest + "g", longest + "/100x100bb.jpg", longest + "a" * 4096,
+                    thumb + "a" + longest[len(thumb):]):
+            self.assertFalse(valid(url), len(url))
+
+    def test_an_apple_cover_is_resized_only_from_the_returned_form(self):
+        thumb = "https://is1-ssl.mzstatic.com/image/thumb/"
+        sized = artwork._apple_sized
+        self.assertEqual(sized(thumb + "Music/v4/a.jpg/100x100bb.jpg"),
+                         thumb + "Music/v4/a.jpg/250x250bb.jpg")
+        # Only the final segment changes, whatever the path resembles.
+        self.assertEqual(
+            sized("https://is5-ssl.mzstatic.com/image/thumb/100x100bb.jpg/100x100bb.jpg"
+                  "/100x100bb.jpg"),
+            "https://is5-ssl.mzstatic.com/image/thumb/100x100bb.jpg/100x100bb.jpg/250x250bb.jpg")
+        # Already sized, or no allowed address at all: nothing is produced.
+        for url in (None, "", "g", "100x100bb.jpg", "/100x100bb.jpg",
+                    thumb + "Music/v4/a.jpg/250x250bb.jpg", thumb + "/100x100bb.jpg",
+                    "http://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    "https://example.com/image/thumb/Music/a.jpg/100x100bb.jpg",
+                    thumb + "Music/a.jpg/600x600bb.jpg", thumb + "Music/a.jpg/100x100bb.jpg?x=1",
+                    thumb + "Music/../a.jpg/100x100bb.jpg"):
+            self.assertIsNone(sized(url), repr(url))
+        longest = thumb + "a" * (512 - len(thumb) - 14)
+        self.assertEqual(sized(longest + "/100x100bb.jpg"), longest + "/250x250bb.jpg")
+        self.assertIsNone(sized(longest + "a/100x100bb.jpg"))
+
+    def test_release_years_agree_only_when_both_are_given(self):
+        same = artwork._same_year
+        self.assertTrue(same("2010-05-04T07:00:00Z", "2010-12-01T08:00:00Z"))
+        self.assertTrue(same("1994", "1994-05-10"))
+        for first, second in (("2010-05-04", "2011-05-04"), ("2010", None), (None, None),
+                              ("", ""), ("201", "201"), ("abcd", "abcd"),
+                              ("20x0-01-01", "20x0-01-01"), (2010, 2010), ("2010", " 2010")):
+            self.assertFalse(same(first, second), repr((first, second)))
+
+    def test_an_apple_reply_must_be_one_complete_page(self):
+        item = {"collectionId": 1}
+        self.assertEqual(artwork._apple_results({"resultCount": 1, "results": [item]}), [item])
+        self.assertEqual(artwork._apple_results({"resultCount": 0, "results": []}), [])
+        self.assertEqual(len(artwork._apple_results({"resultCount": 25, "results": [item] * 25})),
+                         25)
+        for data in ({"resultCount": 2, "results": [item]},
+                     {"resultCount": 26, "results": [item] * 26},
+                     {"resultCount": True, "results": [item]},
+                     {"resultCount": "1", "results": [item]}, {"resultCount": -1, "results": []},
+                     {"resultCount": 0}, {"results": []},
+                     {"resultCount": 1, "results": {"0": item}}, [], None, "page"):
+            with self.assertRaises(ValueError, msg=repr(data)):
+                artwork._apple_results(data)
+
+    def test_apple_names_a_cover_only_for_exactly_the_artist_and_album(self):
+        art = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/%s.jpg/100x100bb.jpg"
+
+        def track(collection=11, title="Song", album="Album", artist="Artist",
+                  date="2010-01-01T08:00:00Z", **more):
+            item = {"collectionId": collection, "trackName": title, "collectionName": album,
+                    "artistName": artist, "releaseDate": date, "artworkUrl100": art % "a"}
+            item.update(more)
+            return item
+
+        def select(results, title="Song", stand_in=True, artist="Artist", album="Album"):
+            return artwork._apple_select(results, artist, album, title, stand_in)
+
+        # The playing title's own result wins, wherever it stands on the page.
+        self.assertEqual(select([track(title="Opening"), track()]), 1)
+        self.assertEqual(select([track(11, "Opening", date="1994-05-10T07:00:00Z"),
+                                 track(22, date="2026-01-01T08:00:00Z")]), 1)
+        # Otherwise another track of the album stands in for it ...
+        self.assertEqual(select([track(title="Opening")]), 0)
+        self.assertEqual(select([track(album="Another album"), track(title="Opening")], ""), 1)
+        # ... also where explicit and clean twins of one year share the page ...
+        self.assertEqual(select([track(11, "Opening"), track(22, "Closing"),
+                                 track(11, "Third")]), 0)
+        # ... and where one collection's own tracks show different years ...
+        self.assertEqual(select([track(11, "Opening", date="1994-05-10T07:00:00Z"),
+                                 track(11, "Closing", date="1995-01-01T08:00:00Z")]), 0)
+        # ... but not where the name may belong to two albums.
+        two = [track(11, "Opening", date="1994-05-10T07:00:00Z"),
+               track(22, "Closing", date="2026-01-01T08:00:00Z")]
+        self.assertEqual(select(two), artwork.AMBIGUOUS)
+        self.assertEqual(select(two, stand_in=False), artwork.AMBIGUOUS)
+        self.assertEqual(select(two, "Closing", False), 1)
+        # A missing or malformed date proves nothing, not even against another.
+        for date in (None, "", "soon", 2010):
+            self.assertEqual(select([track(11, "Opening", date=date),
+                                     track(22, "Closing", date=date)]), artwork.AMBIGUOUS, date)
+        # Once a page of a lookup was ambiguous, only the title chooses on its later pages.
+        self.assertIsNone(select([track(title="Opening")], stand_in=False))
+        self.assertEqual(select([track(title="Opening"), track()], stand_in=False), 1)
+
+        # Results that do not count, alone or beside one that does.
+        for item in (track(album="Album II"), track(artist="Artist Two"),
+                     track(collection=None), track(collection=True), track(collection=0),
+                     track(collection=-5), track(collection=1 << 64), track(collection=11.0),
+                     track(collection="11"), track(artworkUrl100=None),
+                     track(artworkUrl100="https://example.com/a/100x100bb.jpg"),
+                     track(artworkUrl100=art.replace("100x100", "600x600") % "a"),
+                     track(album=5), track(artist=None), None, "track", []):
+            self.assertIsNone(select([item]), repr(item))
+            self.assertEqual(select([item, track(22, "Opening", date="1994-01-01")]), 1, repr(item))
+        self.assertEqual(select([track(collection=(1 << 64) - 1)]), 0)
+        # The artist may be credited on the track or on its collection.
+        self.assertEqual(select([track(artist="Artist feat. Guest",
+                                       collectionArtistName="Artist")]), 0)
+        self.assertEqual(select([track(artist="ARTIST ", album="Album  (2011 Remaster)",
+                                       title="Song (Remastered)")]), 0)
+        self.assertEqual(select([track(title="Opening"), track(title="Song - Remastered 2011")]), 1)
+        # Nothing names a cover for a generic artist, an empty album or a page that is no page.
+        self.assertIsNone(select([track(artist="Various Artists")], artist="Various Artists"))
+        self.assertIsNone(select([track(album=" ")], album=" "))
+        self.assertIsNone(select([]))
+        self.assertIsNone(select({"0": track()}))
+        self.assertEqual(select([track()] * 25), 0)
+        self.assertIsNone(select([track()] * 26))
+
+    def test_apples_hosts_are_allowed_only_while_the_catalog_is_in_use(self):
+        search = "https://itunes.apple.com/search?media=music&term=Artist%20Album"
+        cover = "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/a.jpg/250x250bb.jpg"
+        for setting, order in ((0, "m"), (1, "ma"), (2, "am"), (3, "m"), (None, "m"),
+                               ("2", "m"), (-1, "m")):
+            with patch.object(artwork, "APPLE_CATALOG", setting):
+                self.assertEqual(artwork._source_order(), order, repr(setting))
+        # Any setting but 1 and 2 leaves Apple out altogether.
+        for setting in (0, 3, None, "2"):
+            with patch.object(artwork, "APPLE_CATALOG", setting):
+                for url in (search, cover):
+                    for wants_json in (None, True, False):
+                        self.assertFalse(artwork._allowed_url(url, wants_json), repr(setting))
+                self.assertTrue(artwork._allowed_url("https://musicbrainz.org/ws/2/release-group/"))
+        for setting in (1, 2):
+            with patch.object(artwork, "APPLE_CATALOG", setting):
+                # A search is asked for a page and a cover for an image, never the reverse.
+                self.assertTrue(artwork._allowed_url(search))
+                self.assertTrue(artwork._allowed_url(search, True))
+                self.assertFalse(artwork._allowed_url(search, False))
+                self.assertTrue(artwork._allowed_url(cover))
+                self.assertTrue(artwork._allowed_url(cover, False))
+                self.assertFalse(artwork._allowed_url(cover, True))
+                for url in ("https://itunes.apple.com/lookup?id=1", "https://itunes.apple.com/",
+                            "https://a1.mzstatic.com/image/thumb/Music/v4/a.jpg/250x250bb.jpg",
+                            "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/a.jpg/600x600bb.jpg",
+                            "https://evil.mzstatic.com/image/thumb/a/250x250bb.jpg",
+                            "https://www.apple.com/", "https://music.apple.com/search?term=a"):
+                    self.assertFalse(artwork._allowed_url(url), url)
+
 
 if __name__ == "__main__":
     unittest.main()

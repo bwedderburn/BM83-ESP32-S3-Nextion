@@ -42,10 +42,13 @@ HOME cleanup discards unsent volume gestures and preserves the required releases
 for presses already sent, rather than starting queued presses while exiting.
 
 Artwork responses now use the public bounded `fetch.AsyncFetch` API, with a
-32 KiB JSON limit, 128 KiB JPEG limit, 10-second inactivity timeout, and a
-45-second overall budget checked between cooperative steps. Cancellation resets
-the request and closes its socket. Only a completed, bounded response is written
-to a temporary file. Firmware lacking this API shows a bounded-fetch-required
+128 KiB JPEG limit, a 10-second inactivity timeout, and a 45-second budget for
+one whole lookup, checked between cooperative steps. A JSON reply is limited to
+128 KiB from MusicBrainz, 96 KiB from Apple's catalog search and 32 KiB from
+Deezer. Cancellation resets
+the request and closes its socket. Only a completed, bounded cover is written
+to a temporary file; a catalog's JSON reply is parsed from memory and never
+written to storage. Firmware lacking this API shows a bounded-fetch-required
 message; cached artwork and audio controls remain available. The upstream API
 can block during DNS, which the cooperative deadline cannot preempt.
 
@@ -75,7 +78,7 @@ or npm dependencies and is not a standalone CPython application. The folder is
 installed as `/system/apps/bm83_remote` on the badge; its existing launcher
 discovers app folders. Do not replace the badge's launcher or `main.py`.
 
-Open **BM83 Remote** from the badge menu while the badge and BM83 audio unit are on the same Wi-Fi network. The unit must run the matching BMW1 UDP receiver on port 8767 and have the same 32-byte key. The badge requests album artwork over HTTPS from MusicBrainz and Cover Art Archive, with Deezer as a fallback; a small cache is stored under `/state/bm83_art/`.
+Open **BM83 Remote** from the badge menu while the badge and BM83 audio unit are on the same Wi-Fi network. The unit must run the matching BMW1 UDP receiver on port 8767 and have the same 32-byte key. The badge requests album artwork over HTTPS from Apple's catalog search and from MusicBrainz and Cover Art Archive, with Deezer as a fallback; [Artwork lookup](#artwork-lookup) lists what each source is sent and how to leave Apple out. A small cache is stored under `/state/bm83_art/`.
 
 ## Controls
 
@@ -110,7 +113,86 @@ The BM83 unit and badge need LAN connectivity. Automatic cover downloads also ne
 
 Datagrams use the `BMW1.` prefix, a 16-byte HMAC-SHA256 tag, and UTF-8 JSON. The app verifies the tag before decoding JSON, accepts only replies from the configured IPv4/port, serializes one command at a time, retries the same sequence, and preserves a pending volume release ahead of other commands. Timed-out non-idempotent commands are not replayed under a new client. Status snapshots expire after six seconds; elapsed time advances only for a fresh playing snapshot whose source clock is advancing and remains within the source-age limit.
 
-Artwork uses exact artist/album identity, a MusicBrainz score threshold of 95, unique release-group matches, a minimum 1.1-second MusicBrainz request interval and bounded response/cache sizes. Requests are HTTPS-only and limited to MusicBrainz, Cover Art Archive, Archive.org and Deezer hosts. The badge's `fetch` does not follow redirects, so the app follows at most three itself within that same allow-list. A busy MusicBrainz (HTTP 429, 502, 503 or 504) is retried up to three times at the same request interval before the app reports that artwork is unavailable; Settings then offers a retry. Artwork data is untrusted; only matching artist/album data and baseline JPEGs with bounded dimensions are used.
+## Artwork lookup
+
+`APPLE_CATALOG` in `artwork.py` sets which catalogs one lookup asks, in order:
+
+- `2`, as shipped: Apple's catalog search, then MusicBrainz.
+- `1`: MusicBrainz, then Apple's catalog search.
+- `0`, or any other value: MusicBrainz only. Apple's hosts are never contacted.
+
+A lookup goes on to its next catalog after a miss or a failure. It ends with
+`No matching cover` when every catalog it asked answered and none named the
+album, and otherwise with `Artwork unavailable` or the failure's own message,
+because that miss may not be final. Settings then offers a retry.
+
+Apple's catalog lists store editions such as `(Deluxe)` under the names a
+player reports; MusicBrainz leaves them out of an album's title. The search is
+the iTunes Search API at `itunes.apple.com/search` with `media=music`,
+`entity=song`, `country=US` and `limit=25`. It is sent the artist, the album
+and the playing title in the player's spelling, with the User-Agent
+`BM83-Badge-Remote/1.0` and no key, account or cookie. Like every host, Apple
+also sees the network's public IP address. A lookup makes at most two searches
+(artist, title and album, then artist and album) and downloads the cover that
+the reply names, at 250 by 250 pixels, from `is1-ssl` to
+`is5-ssl.mzstatic.com`. Apple publishes
+[terms for this API](https://performance-partners.apple.com/search-api); they
+are the badge owner's to accept, and `APPLE_CATALOG = 0` leaves Apple out.
+
+A search result supplies the cover only when it names exactly the artist, as
+track or collection artist, and exactly the album. The result for the playing
+title wins. Without one, another track of the album stands in, unless the page
+shows two different albums of that name (another collection with another
+release year); then only the playing title may choose. A cover chosen that way
+belongs to its track: it is shown but not cached, and a different title starts
+a new lookup. Such an album goes on following the playing title, also after a
+lookup that ends without a cover, until one shows a cover that belongs to the
+whole album. Only the last such album is remembered.
+
+Apple is left alone for ten minutes once it answers HTTP 403 or 429, or after
+three failed searches running, and no search is started while 12 requests to
+its search address lie within the last minute. A search that never reached
+Apple counts as a failure only when another host answered during the same
+lookup, also when that lookup is cut short by its deadline or by the next
+album. While Apple is left alone the lookup still asks MusicBrainz.
+
+MusicBrainz is searched for the release group with exactly the artist and
+album, at most 8 candidates, with a score threshold of 95, unique
+release-group matches and a minimum 1.1-second interval between its requests.
+The artist must be the one credited artist: under its credited name, or under
+its own name where the credit gives no name. An artist with a valid MusicBrainz
+ID also matches under its own name beside another credited name, or under one
+of at most 16 aliases of type Artist name, Legal name or Search hint, provided
+its own name, and its credited name if it has one, each name one artist. Only a
+complete, empty reply to that search permits one more, looser search: the title
+without up to two trailing edition groups such as `(Deluxe)` or
+`[Bonus Track Version]`, or otherwise the title's plain words without a store
+label such as ` - EP` or ` - Single`, with a tolerance of one letter in words
+of four letters or more. That search only finds candidates. Each must still
+carry the exact title; or the title without its label, with the release type
+the label names; or the title without its edition groups, as an Album or EP
+with no secondary type such as Live or Remix. The cover comes from the Cover
+Art Archive at 250 pixels, or from Deezer, by exact artist and album, when the
+archive cannot supply it.
+
+Requests are HTTPS-only and limited to MusicBrainz, Cover Art Archive,
+Archive.org and Deezer hosts and, while `APPLE_CATALOG` is 1 or 2, to Apple's
+search address and its five image hosts. The badge's `fetch` does not follow
+redirects, so the app follows at most three itself within that same allow-list,
+and never between Apple's hosts and the others. A busy MusicBrainz (HTTP 429,
+502, 503 or 504) is retried up to three times at the same request interval
+before MusicBrainz counts as unavailable. Artwork data is untrusted; only
+matching artist/album data and baseline JPEGs with bounded dimensions are used.
+A catalog reply that holds 128 or more digits in a row is refused unparsed: the
+badge's JSON parser took one second over a number of 16,000 digits, and takes
+four times as long for each doubling.
+
+Up to four covers are kept under `/state/bm83_art/`, as `<key>.apple.jpg` from
+Apple and `<key>.jpg` from the other sources. The oldest are removed first and
+never the cover on screen. A downloaded cover that cannot be moved into that
+folder is still shown. With no room in the badge's storage for the download
+itself, no cover is shown and the lookup ends with `Artwork unavailable`. With
+`APPLE_CATALOG` at `0`, covers kept from Apple are removed when the app starts.
 
 The frozen upstream fetch connection uses `CERT_NONE`. This app instead uses
 its own `verified_fetch` connection adapter with `CERT_REQUIRED`, the requested
@@ -124,6 +206,20 @@ Cached covers still work without clock sync. See
 [artwork trust and physical release gates](artwork_trust/README.md) for the
 source/license, exact roots, bounded context cache and remaining acceptance.
 
+Observed on December 7, 2026, and no substitute for the physical release
+gates. The recorded catalog replies of 53 albums, replayed through this file
+on a host, gave 52 covers with `APPLE_CATALOG` at 2 or 1 and 40 at 0; the
+lookup before Apple and the looser MusicBrainz search were added gave 15. On
+one badge, run from a test folder beside the installed app, five lookups ended
+as their host replays did and with the same three covers byte for byte: from
+Apple in 2.5 to 6.0 seconds, from the kept file in 0.2, from MusicBrainz and
+the Cover Art Archive in 9 to 18 seconds with up to two busy answers, and with
+`No matching cover` after 8 to 13 seconds for an album no catalog names. The
+longest single frame took about 1.2 seconds, inside one step of
+`verified_fetch` during the Cover Art Archive stage. Handling a 40 KB Apple
+reply took 0.2 seconds and a 79 KB MusicBrainz reply 0.6. The lookup used at
+most 5,400 of about 12,100 bytes of call stack and left 6.5 MB of memory free.
+
 ## Host tests
 
 Run these dependency-free tests from the repository root:
@@ -135,7 +231,8 @@ python3 -m unittest discover -s tests -p 'test_badge_bm83*.py'
 The test files locate `addons/universe-badge/apps/bm83_remote` in the BM83
 repository or `badge/apps/bm83_remote` in the Universe workshop repository.
 Tests exercise authentication, malformed input, playback freshness, correlated
-BLE confirmation, artwork validation, and a fake UDP socket. They do not execute
+BLE confirmation, artwork validation, the artwork matching rules and whole
+lookups against a fake fetch, and a fake UDP socket. They do not execute
 the badge entrypoint, contact networks/devices, or test a receiver. In the BM83
 repository, `tests/test_badge_remote.py` runs this client's transport against
 the receiver in-process with fake sockets. Badge UI rendering on hardware and

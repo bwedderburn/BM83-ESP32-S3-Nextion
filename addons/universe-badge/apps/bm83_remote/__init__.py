@@ -359,9 +359,12 @@ class BM83Remote:
                 self.artwork.step(now, False)
             elif self._artwork_idle():
                 state = self.playback.state if self.playback.fresh(now) else None
-                if state and (state["artist"], state["album"]) != self.last_art_key:
+                # When two albums share a name, the cover follows the playing
+                # track: another title of that name is looked up afresh.
+                if state and ((state["artist"], state["album"]) != self.last_art_key
+                              or self.artwork.title_changed(state["title"])):
                     key = (state["artist"], state["album"])
-                    self.artwork.start(key[0], key[1], now)
+                    self.artwork.start(key[0], key[1], now, state["title"])
                     # Read the latest album only at dispatch, and never latch
                     # a deferred lookup as if it had already started.
                     self.last_art_key = key

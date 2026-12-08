@@ -21,6 +21,11 @@ on port 8767. The matching opt-in receiver is included at
 It is inert without a separate private profile; ESP-NOW and artwork Wi-Fi alone
 are not substitutes. See the [receiver setup and runtime safeguards](../../docs/guides/deployment.md#optional-universe-badge-receiver).
 
+The badge looks up album covers itself over HTTPS. As shipped it asks Apple's
+catalog search first and then MusicBrainz; the app README's
+[Artwork lookup](apps/bm83_remote/README.md#artwork-lookup) section lists what
+each source is sent and the `APPLE_CATALOG` setting that leaves Apple out.
+
 Host tests use fake sockets and sample data. Dated component and physical
 observations are recorded in the [validation notes](../../docs/validation/bm83-startup-artwork-validation-2026-11-01.md),
 and the separately authorized

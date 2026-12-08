@@ -27,7 +27,11 @@ MAX_CA_BYTES = 8192
 MIN_TLS_YEAR = 2026
 MAX_TLS_YEAR = 2099
 HOSTS = ("musicbrainz.org", "coverartarchive.org", "api.deezer.com",
-         "cdn-images.dzcdn.net", "archive.org")
+         "cdn-images.dzcdn.net", "archive.org",
+         # Apple's catalog search and its cover images. artwork.py asks them
+         # only while its APPLE_CATALOG setting is 1 or 2.
+         "itunes.apple.com", "is1-ssl.mzstatic.com", "is2-ssl.mzstatic.com",
+         "is3-ssl.mzstatic.com", "is4-ssl.mzstatic.com", "is5-ssl.mzstatic.com")
 _Context = None
 _Base = getattr(fetch, "AsyncFetch", object)
 
