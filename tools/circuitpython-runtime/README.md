@@ -25,6 +25,21 @@ their constraints do not add those tools to this recipe. Click `8.5.1` is an
 explicit local override of the pinned ESP-IDF's upstream `click<8.2` bound,
 validated for the recorded Linux/Python 3.11.18 environment.
 
+PR #215 leaves two more local overrides. The NVS partition generator is pinned
+at `0.4.0` (`~=0.4.0`); the recipe's first copy of Espressif's v6.0 constraints
+allowed `~=0.1.9`, and #197 raised that to `~=0.3.0`. The recipe's NVS
+generate/encrypt/decrypt check gives the same digest with 0.3.0 and 0.4.0.
+Version 0.4.0 adds float and double CSV encodings (NVS item types `0x24` and
+`0x28`) that the pinned ESP-IDF does not define, so NVS images for this firmware
+should not use them. #215 also raised the esptool floor from Espressif's
+`>=5.3.0.dev0` to `>=5.7.0`, although the comment above that line asks to keep
+the dev0 floor. The pinned 5.7.0 meets both; the higher floor only turns away
+esptool development and pre-releases below 5.7.0. ESP-IDF's own dependency
+check matches constraint names letter for letter, so it does not apply the
+`tree-sitter`, `tree-sitter-c` and `idf-component-manager` limits, whose
+requirement lines it spells differently; pip applies them when the builder is
+prepared.
+
 The active recipe pins pyparsing 3.3.3 and explicitly overrides Espressif's
 v6.0 constraint ceiling of `<3.3`. The pinned ESP-IDF linker-generator suite
 passed 135 tests with both 3.2.5 and 3.3.3. The 45 rendered linker fixtures
@@ -48,8 +63,8 @@ The active raw-byte dependency hashes in `source-pins.json` are:
 
 | Input | SHA256 |
 | --- | --- |
-| `requirements-build.txt` | `fe81ddb713224a81e2c5e304125ef447bc6a6f2fd2f15c9ec2a11cba88b91ec9` |
-| `espidf.constraints.v6.0.txt` | `82ce4e6131d22c9244b4ea198bc9807a0be31ede28a775084472865538f63191` |
+| `requirements-build.txt` | `342ee29f4ec2cbf1455f770a47406edd4dbfad258d20f365d1e5e6693367b393` |
+| `espidf.constraints.v6.0.txt` | `1a45564d64f9093679cabb8724934cd3ecf653f3db4bf5377ee4cd207b4a71ee` |
 
 The [3 November dependency validation](VALIDATION-DEPENDENCIES-2026-11-03.md)
 records the offline host-tool preflight and two clean native builds for that
@@ -62,6 +77,15 @@ For the grouped dependency update in #212, two clean builds on the pinned
 Linux amd64 builder passed the offline host-tool checks and the default offline
 image validator. The repeat verifier matched all ten recorded artifacts,
 including the ESP32-S3 application image, byte for byte.
+
+For the grouped dependency update in #215 (esptool 5.7.0, NVS partition
+generator 0.4.0, tree-sitter 0.27.0 and five patch releases), the builder was
+prepared again from this recipe. Two clean builds passed the offline host-tool
+checks and the default offline image validator, and the repeat verifier
+matched all ten recorded artifacts byte for byte. Nine of those ten digests,
+including the application image and ELF, equal the #212 builds'; the Python
+package manifest differs by exactly these eight versions. Each updated package
+also passed an offline import and functional smoke check in the new builder.
 
 The additional [one-line web-asset build-tool patch](reproducible-web-assets.patch)
 sets gzip's timestamp to zero before compression. The pinned upstream generator
