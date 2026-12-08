@@ -174,6 +174,69 @@ disconnect and suspended AVRCP sessions clear the old remote track cache.
 
 ## Automatic artwork
 
+The CrowPanel looks up a cover for the playing album in public music
+catalogs, using the forwarded artist, album and title text. Which catalogs it
+asks, and in what order, is fixed when the firmware is built, by
+`ARTWORK_APPLE_CATALOG`:
+
+| Setting | Catalogs asked, in order |
+|---|---|
+| `2`, set by this directory's `platformio.ini` | Apple's catalog search, then MusicBrainz and the Cover Art Archive |
+| `1` | MusicBrainz and the Cover Art Archive, then Apple's catalog search |
+| `0`, the default of a build that sets nothing | MusicBrainz and the Cover Art Archive only; Apple is never contacted |
+
+A later catalog is asked when the earlier ones have no cover or cannot
+answer. A miss is recorded only when every catalog asked gave a definite
+answer; after a network or TLS failure the lookup is repeated instead. Each
+start logs the build's order, for example
+`[artwork] catalogs=am cache=BMART008`: `a` is Apple's catalog and `m`
+MusicBrainz, and the last field names the SD cache format. In either catalog
+a search only supplies candidates; its ranking or score is never accepted on
+its own. This is a catalog match, so a cover is not guaranteed for every
+track or edition. An ambiguous result, a compilation, a generic artist name
+or an incomplete or oversized reply supplies no cover: a wrong cover is worse
+than none. Online searches send the relevant track text to these public
+services, and each of them, like any web host, sees the network's public IP
+address.
+
+### Apple's catalog search
+
+Apple Music sends the store's own artist, album and title text, edition
+labels such as `(Deluxe)` included, and MusicBrainz often lists such an album
+under its plain name only. Apple's public catalog search lists it under the
+same words. The panel asks it (`itunes.apple.com/search`) for songs in the
+United States store, 25 results a page, first with the artist, the playing
+title and the album, then with the artist and the album alone; a track without
+an album is not searched there. A result counts only when its album name and
+its artist, as track or album artist, equal the source's once normalized as
+described below; an edition label stays part of the album's name. The result
+that is the playing title supplies the cover. Without one, another track of
+the album stands in, but only while every result of that album name shows one
+album: another catalog entry of the name must carry the same release year, as
+the explicit and clean versions of one album do. A page that shows two albums
+of the name supplies no cover unless the playing title chooses, and for the
+rest of that lookup only the playing title can.
+
+The cover is Apple's own image from `is1` to `is5-ssl.mzstatic.com`, asked for
+at 250 by 250 pixels, which Apple's server scales from the original; the panel
+only fits it into the artwork area. Apple's hosts receive the client name
+`BM83-CrowPanel/0.1` and no account, key, cookie or project address. The panel
+makes at most 12 searches a minute; Apple
+[documents](https://performance-partners.apple.com/resources/documentation/itunes-store-web-service-search-api/)
+roughly 20, a figure it may change. A 403 or 429 reply, or three searches in
+a row without a usable answer, leaves Apple alone for 10 minutes while the other
+catalogs still answer, and one more failure after that wait starts another 10
+minutes. A search that got no reply counts against Apple only when another
+site replied in the same lookup, so an internet outage puts no hold on Apple.
+
+Apple publishes [terms for this search](https://performance-partners.apple.com/search-api).
+They let its album art be used to promote store content, near a store badge;
+a private now-playing display without one is not that use as written. The
+setting is the builder's choice: `2` finds the covers the source's own player
+shows, and `0` never contacts Apple.
+
+### MusicBrainz and the Cover Art Archive
+
 The CrowPanel searches MusicBrainz using artist and album; when the source
 omits the album, it can use artist and track title instead. A sufficiently
 high search score alone is not accepted: normalized names must match and
@@ -183,58 +246,115 @@ remains strict: an exact normalized match may use MusicBrainz's credited name,
 canonical name or reported aliases for the same single credited artist. Fuzzy
 name similarity and aliases belonging to another artist are not accepted.
 Aliases affect lookup only; the source's displayed metadata stays unchanged.
-Only a complete successful empty album search permits one
+When an album and a single, EP or other release of one name are all accepted,
+the one studio Album, or the release type the source's label names, decides;
+two of them stay ambiguous. A result whose list of secondary release types
+cannot be read is passed over, since it may be a live set, a remix album or a
+compilation. A result page cut short at eight entries decides only when its
+last score is already below the acceptance floor and every score on it can be
+read. Only a complete successful empty album search permits one
 bounded fallback query, followed by the same identity and uniqueness checks.
 Apple Music's trailing album labels ` - EP` and ` - Single` can match an
-unlabelled catalog title only when its release type also matches. Literal full
+unlabelled catalog title only when its release type also matches. Store
+packaging labels are looked past as well: up to two trailing groups in
+parentheses or brackets made only of edition words, such as `(Deluxe)`,
+`[Bonus Track Version]` or `(20th Anniversary)`, let an Album or EP of the base
+title with no secondary release type match, because one release group covers
+every edition of an album; the fallback then asks for the quoted base title.
+The edition words are a closed list. Live, acoustic, remix, demo,
+instrumental, mono, stereo and soundtrack labels stay part of the album's
+name. Literal full
 titles and genuine hyphens are preserved; track-title labels are not stripped.
-Ambiguous results,
-compilations, generic artist names and incomplete or oversized results keep
-the placeholder. This is a catalog match, so a cover is not guaranteed for
-every track or edition. The matching cover is fetched from the Cover Art
+A busy MusicBrainz (HTTP 503) is asked again inside the same lookup, at most
+twice, after the delay it names held to one to five seconds (two when it names
+none), and not when that would leave under 15 seconds of the 45-second
+lookup. Every host but Apple's receives the contact User-Agent that
+MusicBrainz asks clients for, with at least 1.1 seconds between requests.
+The matching cover is fetched from the Cover Art
 Archive's `front-250` endpoint, decoded as JPEG and fitted into the artwork
 area. When MusicBrainz identifies an album but Cover Art Archive returns no
 cover (HTTP 404), the worker also searches Deezer for that exact artist and
 album. It accepts only one matching album identity and never substitutes
 live/deluxe versions or another artist. This second provider requires album
-metadata; title-only searches keep the existing MusicBrainz/CAA path. Primary
-network/TLS failures remain retryable rather than triggering another catalog.
+metadata; title-only searches keep the existing MusicBrainz/CAA path. Network
+and TLS failures on that path remain retryable rather than triggering Deezer.
 Deezer's medium JPEG is tried first; if its encoding is unsupported, the worker
 tries the provider's canonical smaller thumbnail once. No audio is downloaded.
-Online searches send the relevant track text to these public services.
 
 A background worker owns network requests, decoding and SD operations;
 LVGL updates remain in the main task. Lookup failures, missing artwork,
 unavailable Wi-Fi, invalid network time or TLS errors leave the placeholder
 and do not change the metadata, playback clock or control backend. New
 track requests retire old artwork results. Requests use verified HTTPS,
-bounded responses and rate limiting. TLS fetching requires network time
+bounded responses and rate limiting; a reply that stops arriving for 10
+seconds is abandoned. TLS fetching requires network time
 and the explicit maintained CA bundle; there is no insecure fallback.
 Provider references, trust-store regeneration and third-party notices are
 in [lib/artwork_trust/README.md](lib/artwork_trust/README.md).
 Temporary network failures display `Retrying artwork...` while the worker
-retries automatically after one minute. Rapid track changes retain the
+retries automatically after one minute, then after two and four minutes and
+every five minutes after that, until another track arrives. Rapid track
+changes retain the
 controller's required metadata refresh until the existing AVRCP throttle and
 stream-start quiet window permit it; they must not discard that refresh and
 leave the CrowPanel without track details or a cover until another track event.
+
+### Where a result is kept
+
+A cover or a miss is normally kept on the SD card for the artist and album
+name, so every title of the album finds it. An artist can have two albums of
+one name, as Weezer has, and a cover chosen by the playing title must then not
+be shown for the other album's titles. Such a result is kept for the album
+name and the playing title only:
+
+- when a page of the lookup showed two albums of the name: the cover or the
+  miss, whichever catalog answered;
+- when the cover came from Apple's catalog, unless Apple shows that the album
+  is the only one of its name. Once the cover is on screen the panel asks
+  Apple for the artist's albums of that name; when that list does not name
+  the album, the album's songs, asked for without a title, decide. A question
+  that cannot be asked or answered proves nothing, and the cover is then kept
+  for the title.
+
+MusicBrainz chooses one release group without reading the title, so its
+covers are kept for the album name. A track that comes without an album is
+kept for its title. A track without a title has no record of the second kind,
+and such a result is not kept.
 
 ### SD cache
 
 The existing SD card is mounted over the board's SPI connection (SCK 12,
 MISO 13, MOSI 11, CS 10). The firmware never formats the card. Its cache
 uses only `/bm83-artwork/aw-<SHA256>.*`; unrelated files and directories
-are preserved. The cache is bounded to 64 entries and 8 MiB, with old
-entries evicted as needed. Misses are cached for 24 hours when network
-time is available. Positive cached covers can be displayed offline,
-including before time synchronization. A missing or unwritable card
-disables persistent caching; an online cover can still be displayed.
-Cache policy v5 retries negative records from versions 1–4, so an older miss
-cannot hide artwork newly supported by artist-alias matching. Current v5 misses
-keep the same expiry behavior; without synchronized time they are retried.
-Positive covers from versions 1–5 remain usable offline, keeping their existing
-SHA256 filenames and verified MusicBrainz release-group IDs. The metadata layout
-and cache keys are unchanged; migration does not rename covers or touch unrelated
-files. Successfully decoded Deezer covers use this same bounded SD cache;
+are preserved. The cache is bounded to 64 entries and 8 MiB, with the least
+recently used entries evicted as needed; a folder that another build left
+with more entries is brought back within the bound by the next store.
+Positive cached covers can be displayed offline, including before time
+synchronization. A missing or unwritable card disables persistent caching;
+an online cover can still be displayed.
+
+A miss is kept for 24 hours when network time is available, and for 5
+minutes when Apple's catalog was being left alone during the lookup, so the
+album is asked about again soon after Apple is back. Without synchronized
+time a miss is retried. A miss names the catalogs that were asked and counts
+only in a build that asks the same ones: a build with Apple's catalog asks
+Apple about an album that a build without it missed.
+
+The record format is `BMART008`. It keeps the layout of the earlier formats
+and their SHA256 key for an artist and album name; a record kept for one title
+has a second key that adds the title. Misses of earlier formats are looked up
+again, so an older miss cannot hide artwork that newer matching rules find.
+MusicBrainz covers of earlier formats remain usable offline, keeping their
+SHA256 filenames and verified release-group IDs; migration does not rename
+covers or touch unrelated files. A cover's stored identity is its MusicBrainz
+release-group ID or, from format 7, `apple:<collection id>`. An Apple cover
+kept in format 7 is looked up once more, because that format kept it for the
+album name without the second-album check. A build without Apple's catalog
+never shows an Apple cover: it looks the album up itself, and its own result
+replaces the record. An older build ignores records of a newer format and
+removes their images when it starts, so after a return from it those albums
+are looked up again.
+Successfully decoded Deezer covers use this same bounded SD cache;
 returning to an album needs no computer, provider account or runtime helper.
 Deezer API content is used for this private, noncommercial unit under its
 [developer terms](https://developers.deezer.com/termsofuse) and
@@ -336,6 +456,20 @@ web-player check also passed for artwork, metadata and clocks, including a
 ten-second pause and resume. The final iPhone check included a five-second
 pause and resume with correct Plini artwork and metadata.
 
+The catalog revision adds Apple's search and the edition-name fallback. Fed
+recorded replies for 53 albums, the firmware's own lookup code on a PC found
+52 covers with Apple first, 52 with Apple after MusicBrainz, 40 with MusicBrainz
+alone and 18 with the previous firmware. Every setting misses Prince's
+`Purple Rain (Deluxe)`, which Apple lists under a longer album name credited
+to Prince & The Revolution. On the panel, an Apple-first build downloaded
+Deftones' `Diamond Eyes (Deluxe)` cover from Apple in about two seconds, and a
+build without Apple found the same album through the edition-name fallback and
+the Cover Art Archive. The user confirmed the cover on the panel. The final
+build reports `catalogs=am cache=BMART008` at start-up and showed that cover
+from the card after a restart; it has not yet looked up a new album on the
+panel. The second-album check, Apple's 10-minute hold and the trimming of an
+over-full cache folder are covered by host tests only.
+
 The public host suite, real target build, production JPEG decoder and cache
 compatibility checks pass. Battery sleep/wake with associated Wi-Fi, offline
 cache display and unavailable-AP recovery still need dedicated hardware checks.
@@ -363,6 +497,9 @@ pio run -t upload --upload-port COM3
   uses a different VID:PID (`303A:7003`).
 - Monitor: `pio device monitor -b 115200`. Logs go to both USB CDC and
   UART0, so the CH340 port always shows them.
+- `platformio.ini` builds with `ARTWORK_APPLE_CATALOG=2`, Apple's catalog
+  first; see [Automatic artwork](#automatic-artwork) for the other settings.
+  The start-up line `[artwork] catalogs=am` confirms the setting on the panel.
 
 ## Restoring the solar firmware
 

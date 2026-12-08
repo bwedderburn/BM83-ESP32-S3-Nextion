@@ -118,7 +118,7 @@ static void captured_provider_fixture(int argc, char **argv) {
     const char *name = choose(credit);
     assert(name && strcmp(name, REQUESTED) == 0);
     const artwork_matching::Candidate candidate = {name, argv[6], nullptr, argv[7],
-        static_cast<unsigned>(atoi(argv[8])), static_cast<unsigned>(atoi(argv[9])), false, argv[10]};
+        static_cast<unsigned>(atoi(argv[8])), static_cast<unsigned>(atoi(argv[9])), false, argv[10], false};
     assert(artwork_matching::select_album({REQUESTED, "Nothing Lasts, Nothing's Lost", ""},
         &candidate, 1).outcome == artwork_matching::Outcome::Matched);
 }

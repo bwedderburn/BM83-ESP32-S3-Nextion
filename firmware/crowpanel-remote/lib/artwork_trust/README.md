@@ -9,7 +9,11 @@ from this exact Mozilla store for ordinary PEM verification of the exact
 archive.org host. Allowed archive CDN subdomains use the full bundle first;
 one narrowly gated retry can use that same existing G2 PEM when the pinned
 SDK reports the observed fatal X.509 cross-chain error. Other hosts use the
-bundle.
+bundle. In a build that asks Apple's catalog (`ARTWORK_APPLE_CATALOG` 1 or 2),
+those include its search host itunes.apple.com and its image hosts
+is1-ssl.mzstatic.com to is5-ssl.mzstatic.com, with the same hostname, chain
+and date checks; a redirect from them may lead only to another of Apple's
+hosts. A build with the setting 0 refuses every Apple address.
 
 This snapshot is dated 2026-10-20 and contains 118 unique roots / 54,752 bytes.
 Bundle SHA256: 8ca330673e7ecd07610eecfaffd23aba8b9ceca10a381d3878f268348edf5aec.

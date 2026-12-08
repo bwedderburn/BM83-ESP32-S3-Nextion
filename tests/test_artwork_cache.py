@@ -11,7 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / "firmware/crowpanel-remote"
 
 
-def test_artwork_cache_compatibility(tmp_path):
+# The reader is the same in every build but for two rules: a build that leaves
+# Apple's catalog out (0, the default) does not show a cover taken from it, and
+# a stored miss counts only in a build that asks the catalogs it names.
+@pytest.mark.parametrize("catalog", (0, 1, 2))
+def test_artwork_cache_compatibility(tmp_path, catalog):
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:
         pytest.skip("no C++ compiler available")
@@ -23,10 +27,12 @@ def test_artwork_cache_compatibility(tmp_path):
         return source[source.index(start):source.index(end, source.index(start))]
 
     constants = re.findall(
-        r"^(?:constexpr size_t TEXT_MAX[^\n]+|const char (?:CACHE_DIR\[\]|META_MAGIC(?:_V\d+)?\[8\])[^\n]+)$",
+        r"^(?:constexpr size_t TEXT_MAX[^\n]+|const char (?:CACHE_DIR\[\]|META_MAGIC(?:_V\d+)?\[8\])[^\n]+"
+        r"|const char \*const MISS_ASKED[^\n]+)$",
         source, re.MULTILINE,
     )
-    assert constants
+    # The size limits, the folder, eight formats and what a miss says was asked.
+    assert len(constants) == 11, constants
     (tmp_path / "artwork_cache_types.inc").write_text(
         "\n".join(constants) + "\n" + section("struct Job {", "struct Entry {")
         + section("String path_for(", "bool cache_hash(")
@@ -37,6 +43,7 @@ def test_artwork_cache_compatibility(tmp_path):
     )
     binary = tmp_path / "artwork_cache"
     command = [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror", "-pedantic",
+               "-DARTWORK_APPLE_CATALOG=%d" % catalog,
                "-I" + str(FIRMWARE / "include"), "-I" + str(tmp_path),
                str(ROOT / "tests/crowpanel_host/artwork_cache_test.cpp"), "-o", str(binary)]
     if os.environ.get("RUN_ARTWORK_SANITIZERS") == "1":

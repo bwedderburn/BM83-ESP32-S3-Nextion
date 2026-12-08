@@ -3,7 +3,10 @@
 //
 // MusicBrainz search score is only a filter, not proof of identity. Callers
 // must populate complete credited artist names, artist-credit counts,
-// primary types and Compilation secondary-type flags from the JSON response.
+// primary types, the Compilation flag and the any-secondary-type flag from
+// the JSON response. That last flag fails open: left false, as an initializer
+// that stops at primary_type leaves it, a live, remix or demo album passes
+// for the studio Album in both album-selection rules.
 // art_id is a RELEASE-GROUP MBID, never a specific pressing/edition's release MBID.
 // Primary schemas: https://musicbrainz.org/doc/MusicBrainz_API/Search
 //                 https://musicbrainz.org/doc/Cover_Art_Archive/API
@@ -37,6 +40,7 @@ struct Candidate {
     unsigned artist_credit_count;
     bool compilation;
     const char *primary_type;  // MusicBrainz's exact primary-type, or nullptr.
+    bool secondary;  // Any MusicBrainz secondary type: Live, Remix, Demo, Compilation, Soundtrack, ...
 };
 
 enum class Outcome { NoMatch, Matched, Ambiguous };
@@ -173,8 +177,9 @@ inline bool identity_normalized(const char *text, bool strip, std::string &out) 
 
 // Source labels are not removed by the cache-key or song normalizer. This
 // helper changes only a separate album comparison/retrieval string. Exact
-// Encore Edition labels require an Album candidate; live/remix/deluxe and
-// all other annotations remain part of identity.
+// Encore Edition labels require an Album candidate. Packaging labels such as
+// deluxe are handled by strip_edition_annotation below; live/remix and all
+// other annotations remain part of identity.
 inline const char *strip_source_album_label(std::string &album) {
     const char *suffixes[] = {" - ep", " - single", " (encore edition)",
                               " [encore edition]", " - encore edition"};
@@ -187,6 +192,61 @@ inline const char *strip_source_album_label(std::string &album) {
         }
     }
     return nullptr;
+}
+
+// Music stores append packaging labels that MusicBrainz keeps out of the
+// release-group title. One release-group id covers every edition of an
+// album, so the base title's group still has the right cover. The list is
+// closed: live, acoustic, remix, demo, instrumental, mono, stereo and
+// soundtrack name different releases with different covers, and a name such
+// as "taylor's" names a different recording.
+inline bool edition_word(const std::string &word) {
+    const char *words[] = {"deluxe", "edition", "version", "expanded", "bonus", "track", "tracks",
+                           "anniversary", "reissue", "special", "super", "standard", "legacy",
+                           "collector's", "collectors", "explicit", "clean", "remaster", "remastered"};
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+        if (word == words[i]) return true;
+    if (year(word)) return true;
+    // Ordinal, as in "20th anniversary": 1-3 digits, then st, nd, rd or th.
+    const size_t size = word.size();
+    if (size < 3 || size > 5) return false;
+    if (word.compare(size - 2, 2, "st") != 0 && word.compare(size - 2, 2, "nd") != 0 &&
+        word.compare(size - 2, 2, "rd") != 0 && word.compare(size - 2, 2, "th") != 0) return false;
+    for (size_t i = 0; i + 2 < size; ++i)
+        if (word[i] < '0' || word[i] > '9') return false;
+    return true;
+}
+
+// Removes one trailing " (...)" or " [...]" group from an already normalized
+// album, and only when every word in it is an edition word. A missing base
+// title, nested or mismatched brackets and any other word leave it unchanged.
+inline bool strip_edition_annotation(std::string &album) {
+    const size_t size = album.size();
+    if (size < 2 || (album[size - 1] != ')' && album[size - 1] != ']')) return false;
+    const char opening = album[size - 1] == ')' ? '(' : '[';
+    // The nearest earlier bracket of either kind must be this group's opener;
+    // anything else is nesting or a mismatched pair.
+    const size_t bracket = album.find_last_of("()[]", size - 2);
+    if (bracket == std::string::npos || album[bracket] != opening || bracket < 2 || album[bracket - 1] != ' ')
+        return false;
+    // An empty group or a stray space yields an empty word, which is not one.
+    const std::string inside = album.substr(bracket + 1, size - bracket - 2);
+    for (size_t start = 0;;) {
+        const size_t gap = inside.find(' ', start);
+        if (!edition_word(inside.substr(start, gap == std::string::npos ? gap : gap - start))) return false;
+        if (gap == std::string::npos) break;
+        start = gap + 1;
+    }
+    album.resize(bracket - 1);
+    return true;
+}
+
+// Stores stack at most two such groups: "(remastered) [bonus track version]".
+// A third is left in place, so that title keeps failing closed.
+inline unsigned strip_edition_annotations(std::string &album) {
+    unsigned removed = 0;
+    while (removed < 2 && strip_edition_annotation(album)) ++removed;
+    return removed;
 }
 
 inline void append_quoted(std::string &output, const std::string &text) {
@@ -219,7 +279,9 @@ inline bool same_id(const char *a, const char *b) {
 // letters are preserved byte-for-byte: no accent removal, transliteration,
 // fuzzy substring matching or unsupported claim of complete Unicode casefold.
 // Only a strict trailing remaster/remastered + optional 1900..2099 year may
-// be removed. Live/remix/acoustic/deluxe qualifiers remain part of identity.
+// be removed. Live/remix/acoustic qualifiers remain part of identity. Deluxe
+// and other edition labels stay in this key as well; only album selection
+// and its fallback query look past them (detail::strip_edition_annotation).
 inline std::string normalized_key(const char *text, bool strip_remaster_suffix = false) {
     std::string out;
     detail::normalized(text, strip_remaster_suffix, out);
@@ -237,7 +299,7 @@ inline std::string identity_key(const char *text, bool strip_remaster_suffix = f
 
 // Candidate retrieval only: at most one worker fallback may use this query,
 // after a complete successful strict search returned zero results. Candidates
-// must still pass select_album's full identity/score/unique-group checks.
+// must still pass select_album's identity/type/score/unique-group checks.
 // Output is Lucene text, not URL encoded. False always leaves output empty.
 inline bool album_fallback_query(const Query &query, std::string &output) {
     output.clear();
@@ -253,14 +315,17 @@ inline bool album_fallback_query(const Query &query, std::string &output) {
 
     const char *source_type = detail::strip_source_album_label(album);
     const bool typed_album = source_type != nullptr;
-    const bool edition_album = source_type && strcmp(source_type, "Album") == 0;
+    bool edition_album = source_type && strcmp(source_type, "Album") == 0;
+    // Packaging labels sit inside the source label: "x (deluxe) - single".
+    if (detail::strip_edition_annotations(album)) edition_album = true;
     bool unicode_album = false;
     for (size_t i = 0; i < album.size(); ++i)
         if (static_cast<uint8_t>(album[i]) >= 0x80) unicode_album = true;
 
-    // Known edition labels use only a strictly quoted base-title search.
+    // Encore and packaging edition labels use only a strictly quoted
+    // base-title search, so '(' or ',' in the base never reaches the tokenizer.
     // Non-ASCII store-label bases also avoid the ASCII-only fuzzy tokenizer.
-    // Returned candidates still need exact album identity and primary type.
+    // Returned candidates still need album identity and primary type.
     if (edition_album || (typed_album && unicode_album)) {
         std::string result = "releasegroup:";
         detail::append_quoted(result, album);
@@ -321,10 +386,41 @@ inline bool valid_mbid(const char *id) {
     return id[36] == '\0' && nonzero;
 }
 
+// MusicBrainz returns hits in descending score order and the panel asks for
+// 'limit' of them. A page shorter than the reported total still proves
+// uniqueness when its last score is already below MIN_SCORE: no unseen hit
+// can pass the score filter, so the page holds every acceptable hit and
+// selection decides. Short, unsorted or out-of-range pages fail closed.
+// Pass the scores as received: 0 is a valid score, so a malformed one that
+// the caller replaced with 0 reads as a low tail instead of failing closed.
+inline bool truncated_list_is_decisive(const unsigned *scores, size_t count, size_t limit) {
+    if (!scores || !limit || count != limit) return false;
+    for (size_t i = 0; i < count; ++i)
+        if (scores[i] > 100 || (i && scores[i] > scores[i - 1])) return false;
+    return scores[count - 1] < MIN_SCORE;
+}
+
 namespace detail {
+
+// Accepted candidates that must all belong to one release group.
+struct UniqueGroup {
+    int index;      // Highest score, earliest on a tie; -1 while empty.
+    bool conflict;  // A second release-group id was accepted.
+};
+
+inline void join_group(UniqueGroup &group, const Candidate *candidates, size_t i) {
+    if (group.index < 0) group.index = static_cast<int>(i);
+    else if (!same_id(candidates[group.index].art_id, candidates[i].art_id)) group.conflict = true;
+    else if (candidates[i].score > candidates[group.index].score) group.index = static_cast<int>(i);
+}
+
+inline bool same_type(const char *type, const char *wanted) {
+    return type && strcmp(type, wanted) == 0;
+}
 
 inline Selection select(const Query &query, const Candidate *candidates, size_t count, bool recording) {
     const Selection none = {Outcome::NoMatch, -1};
+    const Selection ambiguous = {Outcome::Ambiguous, -1};
     if (!candidates || count == 0 || count > MAX_CANDIDATES) return none;
     std::string artist, album, title;
     if (!normalized(query.artist, false, artist) || generic_artist(artist) ||
@@ -334,8 +430,15 @@ inline Selection select(const Query &query, const Candidate *candidates, size_t 
     } else if (album.empty()) return none;
     std::string base_album = album;
     const char *album_type = strip_source_album_label(base_album);
+    // Only an album lookup looks past packaging labels. A recording lookup
+    // keeps the album it was given as full identity.
+    std::string edition_album = base_album;
+    const bool edition = !recording && strip_edition_annotations(edition_album) != 0;
+    // When several groups are accepted, an album lookup wants the type the
+    // source label named, or a studio Album when it named none.
+    const char *wanted = album_type ? album_type : "Album";
 
-    int selected = -1;
+    UniqueGroup all = {-1, false}, plain = {-1, false};
     for (size_t i = 0; i < count; ++i) {
         const Candidate &candidate = candidates[i];
         if (candidate.compilation || candidate.artist_credit_count != 1 ||
@@ -343,24 +446,42 @@ inline Selection select(const Query &query, const Candidate *candidates, size_t 
         std::string credited_artist;
         if (!normalized(candidate.artist, false, credited_artist) || generic_artist(credited_artist) ||
             credited_artist != artist) continue;
+        const char *type = candidate.primary_type;
         if (!album.empty()) {
             std::string candidate_album;
             if (!identity_normalized(candidate.album, true, candidate_album)) continue;
             // Full title identity always retains its previous acceptance. Only
             // removal of a source's trailing label requires a type check.
-            if (candidate_album != album &&
-                (!album_type || candidate_album != base_album || !candidate.primary_type ||
-                 strcmp(candidate.primary_type, album_type) != 0)) continue;
+            const bool label_base = album_type && candidate_album == base_album &&
+                                    same_type(type, album_type);
+            // Removal of a packaging label requires more: no secondary type,
+            // and the label's type or else an Album or EP. One release-group
+            // id covers every edition, but a Single, live set or remix album
+            // sharing the base title has a different cover.
+            const bool edition_base = edition && candidate_album == edition_album && !candidate.secondary &&
+                (album_type ? same_type(type, album_type)
+                            : (same_type(type, "Album") || same_type(type, "EP")));
+            if (candidate_album != album && !label_base && !edition_base) continue;
         }
         if (recording) {
             std::string candidate_title;
             if (!identity_normalized(candidate.title, true, candidate_title) || candidate_title != title) continue;
         }
-        if (selected < 0) selected = static_cast<int>(i);
-        else if (!same_id(candidates[selected].art_id, candidate.art_id)) return {Outcome::Ambiguous, -1};
-        else if (candidate.score > candidates[selected].score) selected = static_cast<int>(i);
+        join_group(all, candidates, i);
+        // A recording has no preferred type: a second group is ambiguous at once.
+        if (recording) {
+            if (all.conflict) return ambiguous;
+            continue;
+        }
+        if (!candidate.secondary && same_type(type, wanted)) join_group(plain, candidates, i);
     }
-    return selected < 0 ? none : Selection{Outcome::Matched, selected};
+    if (all.index < 0) return none;
+    if (!all.conflict) return {Outcome::Matched, all.index};
+    // An Album often shares its title with its own Single, EP, demo or remix
+    // album. Every candidate has been seen, so one unique group of the wanted
+    // type with no secondary type decides; two of them stay ambiguous.
+    if (plain.index >= 0 && !plain.conflict) return {Outcome::Matched, plain.index};
+    return ambiguous;
 }
 
 }  // namespace detail

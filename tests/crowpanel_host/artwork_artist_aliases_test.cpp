@@ -86,7 +86,7 @@ static void matching_guards_still_apply() {
     const Alias alias[] = {{REQUESTED, "Search hint"}};
     const char *artist = choose(alias, 1);
     const artwork_matching::Query query = {REQUESTED, "Nothing Lasts, Nothing's Lost", "Grow Up"};
-    const Candidate good = {artist, "Nothing Lasts, Nothing’s Lost", "Grow Up", GROUP, 100, 1, false, "Album"};
+    const Candidate good = {artist, "Nothing Lasts, Nothing’s Lost", "Grow Up", GROUP, 100, 1, false, "Album", false};
     assert(artwork_matching::select_album(query, &good, 1).outcome == Outcome::Matched);
     assert(artwork_matching::select_recording({REQUESTED, "", "Grow Up"}, &good, 1).outcome == Outcome::Matched);
     Candidate bad = good;
@@ -103,7 +103,7 @@ static void matching_guards_still_apply() {
     assert(artwork_matching::select_album(query, ambiguous, 2).outcome == Outcome::Ambiguous);
     bad = good; bad.art_id = "invalid";
     assert(artwork_matching::select_album(query, &bad, 1).outcome == Outcome::NoMatch);
-    Candidate ep = {artist, "Release", "Song", OTHER_GROUP, 100, 1, false, "Album"};
+    Candidate ep = {artist, "Release", "Song", OTHER_GROUP, 100, 1, false, "Album", false};
     assert(artwork_matching::select_album({REQUESTED, "Release - EP", ""}, &ep, 1).outcome == Outcome::NoMatch);
     ep.primary_type = "EP";
     assert(artwork_matching::select_album({REQUESTED, "Release - EP", ""}, &ep, 1).outcome == Outcome::Matched);
@@ -120,10 +120,10 @@ static void captured_provider_fixture(int argc, char **argv) {
     assert(artist);
     const Candidate candidate = {artist, argv[6], nullptr, argv[7],
                                  static_cast<unsigned>(atoi(argv[8])),
-                                 static_cast<unsigned>(atoi(argv[9])), false, argv[10]};
+                                 static_cast<unsigned>(atoi(argv[9])), false, argv[10], false};
     assert(artwork_matching::select_album({REQUESTED, "Nothing Lasts, Nothing's Lost", ""},
                                           &candidate, 1).outcome == Outcome::Matched);
-    const Candidate canonical = {argv[1], argv[6], nullptr, argv[7], 100, 1, false, argv[10]};
+    const Candidate canonical = {argv[1], argv[6], nullptr, argv[7], 100, 1, false, argv[10], false};
     assert(artwork_matching::select_album({REQUESTED, "Nothing Lasts, Nothing's Lost", ""},
                                           &canonical, 1).outcome == Outcome::NoMatch);
 }

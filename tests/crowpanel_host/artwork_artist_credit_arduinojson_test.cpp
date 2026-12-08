@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
     JsonVariant group = doc["release-groups"][0];
     const artwork_matching::Candidate candidate = {choose(doc), text(group["title"]), nullptr,
         text(group["id"]), group["score"].as<unsigned>(), static_cast<unsigned>(credits(doc).size()),
-        false, text(group["primary-type"])};
+        false, text(group["primary-type"]), false};
     assert(artwork_matching::select_album({REQUESTED, "Nothing Lasts, Nothing's Lost", ""},
         &candidate, 1).outcome == artwork_matching::Outcome::Matched);
 
