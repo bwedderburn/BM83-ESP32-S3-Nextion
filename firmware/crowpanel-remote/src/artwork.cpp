@@ -88,7 +88,7 @@ const char META_MAGIC_V7[8] = {'B','M','A','R','T','0','0','7'};
 // title of it when the name may belong to two albums; see file_result(). The
 // format before kept every catalog cover for the album's name unchecked, so
 // one of its catalog covers is looked up once more. A miss names the catalogs
-// that were asked, and counts only in a build that asks the same ones.
+// its build asks, and counts only in a build that asks the same ones.
 const char META_MAGIC[8] = {'B','M','A','R','T','0','0','8'};
 const char *const MISS_ASKED = ARTWORK_APPLE_CATALOG ? "asked:am" : "asked:m";
 // The catalogs this build asks, in order: 'a' Apple's, 'm' MusicBrainz.
@@ -390,7 +390,7 @@ bool store_cache(const String &hash, const char *group, const uint8_t *jpeg, siz
     meta.used = epoch();
     meta.negative = negative;
     meta.negative_until = negative && meta.used ? meta.used + negative_seconds : 0;
-    // A miss names the catalogs that were asked where a cover names its album.
+    // A miss names the catalogs this build asks where a cover names its album.
     const char *identity = negative ? MISS_ASKED : group;
     if (identity) strncpy(meta.group, identity, 36);
     if (!negative) {
@@ -1340,8 +1340,8 @@ ArtworkResult process(const Job &job, Store &store) {
 // playing title, where only that title does. The second is for a name that
 // may belong to two albums of the artist: the playing title chose between
 // them, and the other album's titles must come to a lookup of their own.
-//   - A page of this lookup showed two albums of the name: for the title,
-//     cover or miss, whichever catalog answered.
+//   - An Apple page of this lookup showed two albums of the name: for the
+//     title, cover or miss, whichever catalog answered.
 //   - Otherwise a cover from Apple's catalog: for the name once Apple shows
 //     no second album of it, and for the title when it shows one or cannot
 //     say. That question is put only now, with the cover already on screen.
