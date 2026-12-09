@@ -66,12 +66,20 @@ ranges already admit the new pins. The component-manager ceiling moves to
 The native builder omits the optional `esp-docs` package. PR #218 proposed
 2.6.x, while the published ESP-IDF v6.0 docs range remains `esp-docs~=2.5.0`.
 
-The active raw-byte dependency hashes in `source-pins.json` are:
+The active SHA-256 hashes for `requirements-build.txt` and
+`espidf.constraints.v6.0.txt` are in `security_build` in
+[source-pins.json](source-pins.json).
 
-| Input | SHA256 |
-| --- | --- |
-| `requirements-build.txt` | `9812c1d2aad1f6f1ef4a58e39731b1881fbfe0b7b16b6f524760f02c003f1171` |
-| `espidf.constraints.v6.0.txt` | `843265c65a6f21b2305b1622f45baa1e8d487d6fa340aea349ca8cd8ab68e71b` |
+The [hash refresh workflow](../../.github/workflows/refresh-native-dependency-hashes.yml)
+checks open native-build Dependabot PRs hourly and can also run manually from
+`main`. It hashes the exact Git bytes and updates only the active digests on
+up-to-date branches containing signed Dependabot commits that modify only
+the two known dependency inputs. If Dependabot rebases and replaces the
+generated commit, the workflow will refresh the new head. Cryptography
+version changes also require updating the separately reviewed builder version.
+GitHub requires maintainer approval to run PR CI after a new commit from the
+workflow's built-in token. Normal CI still verifies both hashes, and each
+dependency proposal requires the usual compatibility review.
 
 The [3 November dependency validation](VALIDATION-DEPENDENCIES-2026-11-03.md)
 records the offline host-tool preflight and two clean native builds for its

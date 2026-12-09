@@ -342,6 +342,32 @@ class ReliabilityPolicyTests(unittest.TestCase):
             self.assertEqual(POLICY.check_workflows(root), [
                 ".github/workflows/unsafe.yaml: privileged follow-up trigger"])
 
+    def test_native_hash_writer_has_only_the_narrow_workflow_exception(self):
+        path = ROOT / ".github/workflows" / POLICY.NATIVE_HASH_WORKFLOW
+        text = path.read_text()
+        data = yaml.safe_load(text)
+        self.assertEqual(POLICY.workflow_errors(data, text, path.name), [])
+        self.assertIn("job must have only contents: read",
+                      POLICY.workflow_errors(data, text, "other.yml"))
+
+        mutations = (
+            ("PR trigger", lambda workflow, job: workflow[True].update({"pull_request": None})),
+            ("job ref", lambda workflow, job: job.pop("if")),
+            ("job scopes", lambda workflow, job: job["permissions"].update({"actions": "write"})),
+            ("repo checkout", lambda workflow, job: job["steps"][0]["with"].update({
+                "repository": "untrusted/repo",
+            })),
+            ("PR checkout", lambda workflow, job: job["steps"][0]["with"].update({
+                "ref": "${{ github.event.pull_request.head.sha }}",
+            })),
+            ("extra step", lambda workflow, job: job["steps"].append({"run": "make test"})),
+        )
+        for label, mutate in mutations:
+            with self.subTest(label=label):
+                data = yaml.safe_load(text)
+                mutate(data, data["jobs"][POLICY.NATIVE_HASH_JOB])
+                self.assertTrue(POLICY.workflow_errors(data, yaml.safe_dump(data), path.name))
+
     def test_repository_configuration(self):
         self.assertEqual(POLICY.check(ROOT), [])
 

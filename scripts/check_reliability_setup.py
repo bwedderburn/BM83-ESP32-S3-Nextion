@@ -121,6 +121,37 @@ def production_bandit_errors(data, name):
             + ": expected " + EXPECTED_PRODUCTION_BANDIT_COMMAND]
 
 
+NATIVE_HASH_WORKFLOW = "refresh-native-dependency-hashes.yml"
+NATIVE_HASH_JOB = "refresh-native-hashes"
+NATIVE_HASH_PERMISSIONS = {"contents": "write", "pull-requests": "read"}
+
+
+def native_hash_workflow_errors(data):
+    """Limit the write token to the trusted default-branch refresh entry point."""
+    events = data.get("on", data.get(True, {}))
+    jobs = data.get("jobs", {})
+    if (not isinstance(events, dict) or set(events) != {"schedule", "workflow_dispatch"}
+            or ("on" in data and True in data) or not events["schedule"]
+            or events["workflow_dispatch"] is not None or data.get("permissions") != {}
+            or set(jobs) != {NATIVE_HASH_JOB}
+            or set(data) - {"name", "on", True, "permissions", "concurrency", "jobs"}):
+        return ["native hash refresher must use only schedule/manual triggers and one scoped job"]
+    job = jobs[NATIVE_HASH_JOB]
+    if (job.get("if") != "github.ref == 'refs/heads/main'" or job.get("runs-on") != "ubuntu-latest"
+            or set(job) - {"if", "runs-on", "timeout-minutes", "permissions", "steps"}):
+        return ["native hash refresher must run trusted main code on a GitHub-hosted runner"]
+    steps = job.get("steps", [])
+    if len(steps) == 2:
+        checkout, run = steps
+        if (set(checkout) == {"uses", "with"} and checkout["uses"].startswith("actions/checkout@")
+                and checkout["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
+                and set(run) <= {"name", "run", "env"}
+                and run.get("run") == "python3 scripts/refresh_native_dependency_hashes.py"
+                and run.get("env") == {"GH_TOKEN": "${{ github.token }}"}):  # nosec B105
+            return []
+    return ["native hash refresher must check out the workflow commit and run only its refresh script"]
+
+
 def workflow_errors(data, text, name=""):
     errors = trigger_errors(data, text, name)
     if is_out_of_scope(text, name):
@@ -128,11 +159,16 @@ def workflow_errors(data, text, name=""):
     if text.startswith(OUT_OF_SCOPE):
         errors.append("out-of-scope label is not allowlisted for this workflow")
     errors.extend(reference_errors(data, text))
-    for job in data.get("jobs", {}).values():
+    if name == NATIVE_HASH_WORKFLOW:
+        errors.extend(native_hash_workflow_errors(data))
+    for job_name, job in data.get("jobs", {}).items():
         if job.get("runs-on") not in ("ubuntu-latest", "macos-26"):
             errors.append("unexpected runner (no hardware/self-hosted runners)")
         permissions = job.get("permissions", data.get("permissions", {}))
-        if permissions != {"contents": "read"}:
+        if name == NATIVE_HASH_WORKFLOW and job_name == NATIVE_HASH_JOB:
+            if job.get("permissions") != NATIVE_HASH_PERMISSIONS:
+                errors.append("native hash refresher must have only contents: write and pull-requests: read")
+        elif permissions != {"contents": "read"}:
             errors.append("job must have only contents: read")
         for step in job.get("steps", []):
             errors.extend(step_errors(step))
