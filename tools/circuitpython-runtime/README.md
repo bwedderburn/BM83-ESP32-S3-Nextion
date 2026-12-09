@@ -59,16 +59,23 @@ checks of the pinned IDF MQTT example covered client setup and callback delivery
 with Paho 1.6.1, 2.1.0 and 2.2.0. The native build requirements list the packages
 installed by the builder.
 
+PR #217 updates five native build pins. The existing Kconfig and size-tool
+ranges already admit the new pins. The component-manager ceiling moves to
+3.1.3, matching the
+[published ESP-IDF v6.0 constraints](https://dl.espressif.com/dl/esp-idf/espidf.constraints.v6.0.txt).
+The native builder omits the optional `esp-docs` package. PR #218 proposed
+2.6.x, while the published ESP-IDF v6.0 docs range remains `esp-docs~=2.5.0`.
+
 The active raw-byte dependency hashes in `source-pins.json` are:
 
 | Input | SHA256 |
 | --- | --- |
-| `requirements-build.txt` | `342ee29f4ec2cbf1455f770a47406edd4dbfad258d20f365d1e5e6693367b393` |
-| `espidf.constraints.v6.0.txt` | `1a45564d64f9093679cabb8724934cd3ecf653f3db4bf5377ee4cd207b4a71ee` |
+| `requirements-build.txt` | `9812c1d2aad1f6f1ef4a58e39731b1881fbfe0b7b16b6f524760f02c003f1171` |
+| `espidf.constraints.v6.0.txt` | `843265c65a6f21b2305b1622f45baa1e8d487d6fa340aea349ca8cd8ab68e71b` |
 
 The [3 November dependency validation](VALIDATION-DEPENDENCIES-2026-11-03.md)
-records the offline host-tool preflight and two clean native builds for that
-dependency snapshot. All ten recorded artifacts matched byte for byte, and
+records the offline host-tool preflight and two clean native builds for its
+historical snapshot. All ten recorded artifacts matched byte for byte, and
 both builds passed the default offline image validator. The #206/#207 patch
 releases passed `pip check` and import/CLI smoke checks in the pinned builder.
 The November 1 reports retain their original inputs and frozen artifacts.
@@ -86,6 +93,12 @@ matched all ten recorded artifacts byte for byte. Nine of those ten digests,
 including the application image and ELF, equal the #212 builds'; the Python
 package manifest differs by exactly these eight versions. Each updated package
 also passed an offline import and functional smoke check in the new builder.
+
+For PR #217, two clean offline Linux amd64 builds passed the default image
+validator and matched all ten recorded artifacts byte for byte. Nine
+artifact digests also match the #215 build, including the application
+image, ELF and generated SDK configuration. The Python package manifest
+records exactly the five version updates.
 
 The additional [one-line web-asset build-tool patch](reproducible-web-assets.patch)
 sets gzip's timestamp to zero before compression. The pinned upstream generator
