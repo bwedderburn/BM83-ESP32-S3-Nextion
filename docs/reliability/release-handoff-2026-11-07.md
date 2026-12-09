@@ -99,6 +99,16 @@ Standing CI-record rule: commits touching `.github/workflows/` or
 IDs in this handoff, verified read-only against the exact commit.
 Documentation-only commits need not record their own post-landing run IDs here.
 
+On 2026-12-09, [`d47c124`](https://github.com/bwedderburn/BM83-ESP32-S3-Nextion/commit/d47c124836f56eed6d5721cd7fba169fc1a868f5)
+added the native dependency hash refresher. Post-landing CI ran on that commit
+in [Python package 48410176284](https://github.com/bwedderburn/BM83-ESP32-S3-Nextion/actions/runs/48410176284),
+[Host security 48410176279](https://github.com/bwedderburn/BM83-ESP32-S3-Nextion/actions/runs/48410176279)
+and [Codacy 48410176285](https://github.com/bwedderburn/BM83-ESP32-S3-Nextion/actions/runs/48410176285).
+[Manual refresh 48410204409](https://github.com/bwedderburn/BM83-ESP32-S3-Nextion/actions/runs/48410204409)
+passed on the same commit and found no eligible open Dependabot PRs.
+Offline tests verified the exact-head commit request. Read-only replays of
+the earlier #217 and #218 Git blobs reproduced their expected digests.
+
 The current review follow-up's reliability checker is a host-only structural
 guard. It requires the workflow directory and `python-package.yml`,
 `host-security.yml` and `codacy.yml` files, then checks known YAML fields and the literal Bandit command/target
