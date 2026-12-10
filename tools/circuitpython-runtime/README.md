@@ -66,6 +66,10 @@ ranges already admit the new pins. The component-manager ceiling moves to
 The native builder omits the optional `esp-docs` package. PR #218 proposed
 2.6.x, while the published ESP-IDF v6.0 docs range remains `esp-docs~=2.5.0`.
 
+The builder also omits ESP-IDF's optional Linux test dependency
+`dbus-python`. The version cap for Python 3.11 and later stays at
+Espressif's `dbus-python<1.3` (PR #219).
+
 The active SHA-256 hashes for `requirements-build.txt` and
 `espidf.constraints.v6.0.txt` are in `security_build` in
 [source-pins.json](source-pins.json).
@@ -109,6 +113,13 @@ validator and matched all ten recorded artifacts byte for byte. Nine
 artifact digests also match the #215 build, including the application
 image, ELF and generated SDK configuration. The Python package manifest
 records exactly the five version updates.
+
+PR #220 updates `url-normalize` to 4.0.0. With the pinned
+`requests-cache` 1.3.3, both versions passed a loopback cache miss and hit
+and produced identical keys on representative registry, download and
+IDNA URLs. Two clean offline Linux amd64 builds passed their image
+validators and matched all ten recorded artifacts. Compared with #217,
+only the Python package manifest changed, by this one version pin.
 
 The additional [one-line web-asset build-tool patch](reproducible-web-assets.patch)
 sets gzip's timestamp to zero before compression. The pinned upstream generator
