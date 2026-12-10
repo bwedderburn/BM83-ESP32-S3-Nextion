@@ -73,9 +73,11 @@ The active SHA-256 hashes for `requirements-build.txt` and
 The [hash refresh workflow](../../.github/workflows/refresh-native-dependency-hashes.yml)
 checks open native-build Dependabot PRs hourly and can also run manually from
 `main`. It hashes the exact Git bytes and updates only the active digests on
-up-to-date branches containing signed Dependabot commits that modify only
-the two known dependency inputs. If Dependabot rebases and replaces the
-generated commit, the workflow will refresh the new head. Cryptography
+branches containing signed Dependabot commits that modify only the two known
+dependency inputs. A branch can be behind `main` if both dependency files and
+`source-pins.json` on `main` still match their Git blobs at the branch point.
+GitHub's usual branch freshness and merge checks still apply. The workflow
+refreshes the new head if Dependabot replaces the generated commit. Cryptography
 version changes also require updating the separately reviewed builder version.
 GitHub requires maintainer approval to run PR CI after a new commit from the
 workflow's built-in token. Normal CI still verifies both hashes, and each

@@ -21,9 +21,13 @@ REPO = f"repos/{REPO_NAME}"
 REPO_ID = 1234
 HEAD = "a" * 40
 BASE = "b" * 40
+MERGE_BASE = "d" * 40
 BRANCH = "dependabot/pip/tools/circuitpython-runtime/native-build-recipe-abc"
 AUTHOR = {"id": 49699333, "login": "dependabot[bot]"}
 COMMITTER = {"id": 19864447, "login": "web-flow"}
+MAIN_ENDPOINT = f"{REPO}/git/ref/heads/main"
+COMPARE_ENDPOINT = f"{REPO}/compare/{BASE}...{HEAD}"
+PULL_ENDPOINT = f"{REPO}/pulls/217"
 
 
 @pytest.fixture
@@ -71,9 +75,9 @@ def comparison():
 @pytest.fixture
 def github(monkeypatch, recipe, pull, comparison):
     responses = {
-        f"{REPO}/compare/{BASE}...{HEAD}": comparison,
-        f"{REPO}/pulls/217": deepcopy(pull),
-        f"{REPO}/git/ref/heads/main": {"object": {"sha": BASE}},
+        COMPARE_ENDPOINT: comparison,
+        PULL_ENDPOINT: deepcopy(pull),
+        MAIN_ENDPOINT: {"object": {"sha": BASE}},
         "graphql": {"data": {"createCommitOnBranch": {"commit": {"oid": "c" * 40}}}},
     }
     tree = []
@@ -87,6 +91,27 @@ def github(monkeypatch, recipe, pull, comparison):
     responses[f"{REPO}/git/trees/{HEAD}?recursive=1"] = {"truncated": False, "tree": tree}
     mock_api = Mock(side_effect=lambda endpoint, *args, **kwargs: responses[endpoint])
     monkeypatch.setattr(REFRESH, "api", mock_api)
+    return mock_api, responses
+
+
+@pytest.fixture
+def behind(github, comparison, pull):
+    mock_api, responses = github
+    stale_reported_base = "f" * 40
+    pull["base"]["sha"] = stale_reported_base
+    responses[PULL_ENDPOINT]["base"]["sha"] = stale_reported_base
+    comparison["merge_base_commit"]["sha"] = MERGE_BASE
+    tree = deepcopy(responses[f"{REPO}/git/trees/{HEAD}?recursive=1"])
+    # The bot changed dependency bytes; the old and current main states agree.
+    for entry in tree["tree"]:
+        if entry["path"] == REFRESH.REQUIREMENTS:
+            entry["sha"] = "4" * 40
+        elif entry["path"] == REFRESH.CONSTRAINTS:
+            entry["sha"] = "5" * 40
+    responses[f"{REPO}/git/trees/{MERGE_BASE}?recursive=1"] = tree
+    current_tree = deepcopy(tree)
+    current_tree["tree"].append({"path": "docs/history.md", "type": "blob", "mode": "100644", "sha": "6" * 40})
+    responses[f"{REPO}/git/trees/{BASE}?recursive=1"] = current_tree
     return mock_api, responses
 
 
@@ -162,7 +187,7 @@ def test_unapproved_diff_cannot_mutate_branch(github, pull, comparison, extra_fi
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
-    mock_api.assert_called_once_with(f"{REPO}/compare/{BASE}...{HEAD}")
+    assert mock_api.call_args_list == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
 
 
 @pytest.mark.parametrize("author, verified", [({"id": 4321, "login": "reviewer"}, True), (AUTHOR, False)])
@@ -173,7 +198,7 @@ def test_human_or_unverified_commit_cannot_mutate_branch(github, pull, compariso
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
-    mock_api.assert_called_once_with(f"{REPO}/compare/{BASE}...{HEAD}")
+    assert mock_api.call_args_list == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
 
 
 def test_spoofed_bot_author_cannot_mutate_branch(github, pull, comparison):
@@ -182,19 +207,52 @@ def test_spoofed_bot_author_cannot_mutate_branch(github, pull, comparison):
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
-    mock_api.assert_called_once_with(f"{REPO}/compare/{BASE}...{HEAD}")
+    assert mock_api.call_args_list == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
 
 
-def test_behind_base_cannot_mutate_branch(github, pull, comparison):
-    mock_api, _ = github
-    comparison["merge_base_commit"]["sha"] = "d" * 40
+def test_behind_branch_with_same_recipe_uses_live_main_and_hashes_head(behind, pull, recipe):
+    mock_api, _ = behind
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
-    mock_api.assert_called_once_with(f"{REPO}/compare/{BASE}...{HEAD}")
+    assert mock_api.call_args_list[:2] == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
+    for revision in (MERGE_BASE, BASE, HEAD):
+        mock_api.assert_any_call(f"{REPO}/git/trees/{revision}?recursive=1")
+    assert mock_api.call_args_list[-3:-1] == [call(PULL_ENDPOINT), call(MAIN_ENDPOINT)]
+    assert mock_api.call_args.args == ("graphql", "--input", "-")
+    transaction = mock_api.call_args.kwargs["data"]["variables"]["input"]
+    assert transaction["expectedHeadOid"] == HEAD
+    additions = transaction["fileChanges"]["additions"]
+    assert additions == [{"path": REFRESH.PINS,
+                          "contents": base64.b64encode(REFRESH.updated_pins(recipe)).decode("ascii")}]
 
 
-def test_malformed_head_cannot_read_or_mutate_github(github, pull):
+@pytest.mark.parametrize("path", [REFRESH.REQUIREMENTS, REFRESH.CONSTRAINTS, REFRESH.PINS])
+def test_behind_branch_with_changed_recipe_cannot_mutate_branch(behind, pull, path, capsys):
+    mock_api, responses = behind
+    tree = responses[f"{REPO}/git/trees/{BASE}?recursive=1"]["tree"]
+    next(entry for entry in tree if entry["path"] == path)["sha"] = "9" * 40
+
+    REFRESH.refresh(REPO_NAME, REPO_ID, pull)
+
+    assert "native recipe on main changed" in capsys.readouterr().out
+    assert all(request.args[0] != "graphql" for request in mock_api.call_args_list)
+    assert call(f"{REPO}/git/trees/{HEAD}?recursive=1") not in mock_api.call_args_list
+
+
+@pytest.mark.parametrize("revision", [MERGE_BASE, BASE])
+def test_executable_recipe_input_on_either_base_cannot_mutate_branch(behind, pull, revision, capsys):
+    mock_api, responses = behind
+    tree = responses[f"{REPO}/git/trees/{revision}?recursive=1"]["tree"]
+    next(entry for entry in tree if entry["path"] == REFRESH.REQUIREMENTS)["mode"] = "100755"
+
+    REFRESH.refresh(REPO_NAME, REPO_ID, pull)
+
+    assert "must be a regular Git file" in capsys.readouterr().out
+    assert all(request.args[0] != "graphql" for request in mock_api.call_args_list)
+
+
+def test_malformed_head_cannot_compare_or_mutate_branch(github, pull):
     mock_api, _ = github
     pull["head"]["sha"] = "shortref"
 
@@ -214,7 +272,8 @@ def test_symlink_recipe_input_cannot_mutate_branch(github, pull, capsys):
 
     assert "must be a regular Git file" in capsys.readouterr().out
     assert mock_api.call_args_list == [
-        call(f"{REPO}/compare/{BASE}...{HEAD}"),
+        call(MAIN_ENDPOINT),
+        call(COMPARE_ENDPOINT),
         call(f"{REPO}/git/trees/{HEAD}?recursive=1"),
     ]
 
@@ -224,9 +283,8 @@ def test_commit_updates_only_pins_and_compares_exact_head(github, recipe, pull):
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
-    assert mock_api.call_args_list[-3:-1] == [
-        call(f"{REPO}/pulls/217"), call(f"{REPO}/git/ref/heads/main"),
-    ]
+    assert mock_api.call_args_list[:2] == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
+    assert mock_api.call_args_list[-3:-1] == [call(PULL_ENDPOINT), call(MAIN_ENDPOINT)]
     commit = mock_api.call_args
     assert commit.args == ("graphql", "--input", "-")
     data = commit.kwargs["data"]
@@ -257,22 +315,32 @@ def test_matching_hashes_do_not_submit_commit(github, recipe, pull, capsys):
 
 def test_moved_main_tip_cannot_mutate_branch(github, pull, capsys):
     mock_api, responses = github
-    responses[f"{REPO}/git/ref/heads/main"]["object"]["sha"] = "d" * 40
+    main_tips = iter(({"object": {"sha": BASE}}, {"object": {"sha": "e" * 40}}))
+
+    def moving_main(endpoint, *args, **kwargs):
+        return next(main_tips) if endpoint == MAIN_ENDPOINT else responses[endpoint]
+
+    mock_api.side_effect = moving_main
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
     assert "branch changed" in capsys.readouterr().out
-    assert mock_api.call_args == call(f"{REPO}/git/ref/heads/main")
+    assert mock_api.call_args_list[:2] == [call(MAIN_ENDPOINT), call(COMPARE_ENDPOINT)]
+    assert mock_api.call_args_list[-2:] == [call(PULL_ENDPOINT), call(MAIN_ENDPOINT)]
     assert all(request.args[0] != "graphql" for request in mock_api.call_args_list)
 
 
-@pytest.mark.parametrize("side", ["base", "head"])
-def test_moved_ref_cannot_mutate_branch(github, pull, capsys, side):
+@pytest.mark.parametrize("side, changes", [
+    ("head", {"sha": "e" * 40}),
+    ("base", {"ref": "release"}),
+    ("base", {"repo": {"id": 4321}}),
+])
+def test_moved_head_or_retargeted_pr_cannot_mutate_branch(github, pull, capsys, side, changes):
     mock_api, responses = github
-    responses[f"{REPO}/pulls/217"][side]["sha"] = "d" * 40
+    responses[PULL_ENDPOINT][side].update(changes)
 
     REFRESH.refresh(REPO_NAME, REPO_ID, pull)
 
     assert "branch changed" in capsys.readouterr().out
-    assert mock_api.call_args == call(f"{REPO}/pulls/217")
+    assert mock_api.call_args == call(PULL_ENDPOINT)
     assert all(request.args[0] != "graphql" for request in mock_api.call_args_list)

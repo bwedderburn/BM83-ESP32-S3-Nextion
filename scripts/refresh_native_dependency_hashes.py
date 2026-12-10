@@ -48,11 +48,11 @@ def native_pull(pull, repo_id):
             and head["ref"].startswith(BRANCH_PREFIX))
 
 
-def dependency_only(comparison, base):
+def dependency_only(comparison):
     files = comparison["files"]
     commits = comparison["commits"]
     # Only attach the rebase marker to a branch with no human commits in its diff.
-    return (comparison["merge_base_commit"]["sha"] == base and bool(files) and all(
+    return (bool(files) and all(
         file["status"] == "modified" and file["filename"] in (REQUIREMENTS, CONSTRAINTS)
         for file in files
     ) and comparison["total_commits"] == len(commits) and bool(commits) and all(
@@ -63,17 +63,24 @@ def dependency_only(comparison, base):
     ))
 
 
-def read_recipe(repo, head):
-    tree = api(f"{repo}/git/trees/{head}?recursive=1")
+def recipe_blobs(repo, revision):
+    tree = api(f"{repo}/git/trees/{revision}?recursive=1")
     if tree["truncated"]:
-        raise ValueError("GitHub returned an incomplete head tree")
+        raise ValueError("GitHub returned an incomplete recipe tree")
     entries = {entry["path"]: entry for entry in tree["tree"]}
-    result = {}
+    objects = {}
     for path in (REQUIREMENTS, CONSTRAINTS, PINS):
         entry = entries.get(path, {})
         if entry.get("type") != "blob" or entry.get("mode") != "100644":
             raise ValueError(f"{path} must be a regular Git file")
-        blob = api(f"{repo}/git/blobs/{entry['sha']}")
+        objects[path] = entry["sha"]
+    return objects
+
+
+def read_recipe(repo, head):
+    result = {}
+    for path, oid in recipe_blobs(repo, head).items():
+        blob = api(f"{repo}/git/blobs/{oid}")
         if blob["encoding"] != "base64":
             raise ValueError(f"{path} blob was not returned as base64")
         result[path] = base64.b64decode(blob["content"])
@@ -109,14 +116,24 @@ def refresh(repo_name, repo_id, pull):
     repo = f"repos/{repo_name}"
     number = int(pull["number"])
     head = pull["head"]["sha"]
-    base = pull["base"]["sha"]
-    if any(not re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("GitHub did not return full commit IDs")
+    base = api(f"{repo}/git/ref/heads/main")["object"]["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise ValueError("GitHub did not return full commit IDs")
     comparison = api(f"{repo}/compare/{base}...{head}")
-    if not dependency_only(comparison, base):
-        print(f"PR #{number}: skipped; expected a current-base, signed Dependabot-only dependency diff.")
+    if not dependency_only(comparison):
+        print(f"PR #{number}: skipped because the diff is outside the signed Dependabot dependency scope.")
         return
+
+    ancestor = comparison["merge_base_commit"]["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
+        raise ValueError("GitHub did not return a full merge-base commit ID")
     try:
+        # Main can move independently of the recipe this PR will merge.
+        if ancestor != base and recipe_blobs(repo, ancestor) != recipe_blobs(repo, base):
+            print(f"PR #{number}: skipped because the native recipe on main changed since the branch point.")
+            return
         new_pins = updated_pins(read_recipe(repo, head))
     except ValueError as exc:
         print(f"PR #{number}: manual review required ({exc}).")
@@ -127,7 +144,7 @@ def refresh(repo_name, repo_id, pull):
 
     live = api(f"{repo}/pulls/{number}")
     if (not native_pull(live, repo_id)
-            or live["base"]["sha"] != base or live["head"]["ref"] != pull["head"]["ref"]
+            or live["head"]["ref"] != pull["head"]["ref"]
             or live["head"]["sha"] != head
             or api(f"{repo}/git/ref/heads/main")["object"]["sha"] != base):
         print(f"PR #{number}: branch changed; will check again on the next run.")
