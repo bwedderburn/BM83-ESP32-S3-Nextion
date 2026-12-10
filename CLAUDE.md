@@ -6,37 +6,39 @@ applies to Claude Code as well as Codex. The local handoff records the active
 Claude session and private source/reproduction artifacts; attribute findings
 and inspect those actual files rather than treating screenshots as proof.
 
-## Bash sandbox is a snapshot — pull origin before editing
+## Bash sandbox is a snapshot — edit through the file tools, run git on Windows
 
-The bash sandbox mount of this repo (`/sessions/.../mnt/BM83-ESP32-S3-Nextion/`)
-is **not** a live view of the Windows working tree. The file tools
-(`Read` / `Edit` / `Write`) operate on the real Windows path
-(`C:\Users\brian\Repos\BM83-ESP32-S3-Nextion\...`) and are authoritative.
-The bash mount is a snapshot that lags behind whatever Brian has pulled or
-edited locally — sometimes by days. Writes from bash can propagate outward
-to the real disk, which means a "fix" applied to the stale snapshot can
-corrupt the real files (e.g. appending duplicate content past a file's
-true end that bash thought was truncated).
+In a sandbox such as Cowork, the bash mount of this repo
+(`/sessions/.../mnt/BM83-ESP32-S3-Nextion/`) is **not** a live view of the
+Windows working tree. Treat it as possibly stale: it can lag behind whatever
+Brian has pulled or edited locally — sometimes by days. The file tools
+(`Read` / `Edit` / `Write`) operate on the real Windows checkout and are
+authoritative. Writes from bash can propagate outward to the real disk, which
+means a "fix" applied to the stale snapshot can corrupt the real files (e.g.
+appending duplicate content past a file's true end that bash thought was
+truncated).
 
-**Rule:** before doing any code edits, refresh the bash mount so it
-matches the Windows tree.
+**Rule:** never apply a fix to the stale snapshot. Read and edit through the
+file tools. Treat anything bash reports — file contents, test or build
+results — as describing the mount's copy, and check it against the file-tool
+view before acting on it.
+
+**Do not run git inside the mount**, not even `git status`, which can rewrite
+`.git/index`. Git there is Linux git on a lagging copy of a Windows checkout:
+it works from stale files, a checkout or pull writes through to the real disk,
+and it cannot follow worktrees created on Windows (their `.git` files hold
+`C:/...` paths), so `git gc` (which can run automatically after a fetch or
+commit) or `git worktree prune` can delete their records. Run git for this
+repo from Windows, not from the Cowork Linux VM. When the checkout needs
+updating, ask Brian to run `git pull --ff-only` on Windows, then reread the
+files through the file tools. If it won't fast-forward, leave the choice of
+branch or state to Brian — don't reset.
 
 For an explicitly frozen read-only review or builder snapshot, verify the
 supplied base, post-images and hashes instead. Do not pull newer work into a
 qualified frozen candidate or mix a supplied diff with a different base.
 
-```bash
-cd /sessions/<id>/mnt/BM83-ESP32-S3-Nextion
-git fetch origin
-git checkout <the branch Brian is on>
-git pull --ff-only
-```
-
-If `git pull` won't fast-forward, stop and ask Brian which branch / state
-he wants the bash view aligned to — don't force-reset.
-
-**Symptoms that the mount is stale (and you should pull before doing
-anything else):**
+**Symptoms that the mount is stale (trust the file-tool view, not bash):**
 
 - `wc -l` / `tail` / `od` show a file truncated mid-statement, but the
   `Read` tool shows the same file is complete.
