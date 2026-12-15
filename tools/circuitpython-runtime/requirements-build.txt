@@ -10,7 +10,7 @@ charset-normalizer==3.5.3
 click==8.5.1
 colorama==0.4.6
 construct==2.10.70
-cryptography==50.0.2
+cryptography==51.0.1
 esp-coredump==1.18.1
 esp-idf-diag==0.2.0
 esp-idf-kconfig==3.15.0
