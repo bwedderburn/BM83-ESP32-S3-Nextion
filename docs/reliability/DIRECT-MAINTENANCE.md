@@ -66,11 +66,12 @@ an AI backend response test; Copilot requests are intentionally paused.
   capacity; established clients, retries and required releases continue. A local
   restart is required to admit more sessions. This is a host-tested candidate,
   not a deployed or physically accepted protocol change.
-- **Native build dependencies:** the active recipe now uses cryptography 50.0.0
-  and a reviewed compatible constraint override in an isolated Linux amd64
+- **Native build dependencies:** the [active recipe](../../tools/circuitpython-runtime/README.md)
+  pins cryptography and its constraint override for an isolated Linux amd64
   builder. It preserves the original source/compiler pins, board patch and
   historical reference hashes. See the [separate validation record](../../tools/circuitpython-runtime/VALIDATION-2026-11-01.md)
-  for real tool checks and fresh-build comparison. Original frozen images and
+  for tool checks and fresh-build comparison with cryptography 50.0.0, not
+  later dependency updates. Original frozen images and
   backups are preserved. Dependency remediation does not prove native fault
   cause or close issue #193's radio/resource investigation.
 - **Phase 1 acceptance:** the [November 4 B-Intel run](phase1-bintel-2026-11-04.md)
