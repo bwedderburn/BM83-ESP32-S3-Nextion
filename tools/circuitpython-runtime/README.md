@@ -121,6 +121,10 @@ IDNA URLs. Two clean offline Linux amd64 builds passed their image
 validators and matched all ten recorded artifacts. Compared with #217,
 only the Python package manifest changed, by this one version pin.
 
+PR #222 updates `esp-coredump` to 1.19.0, which requires
+`esp-riscv-trace>=0.3.0` on Python 3.11 and later. The build requirements
+pin `esp-riscv-trace` to 0.4.0 rather than letting pip select a version.
+
 The additional [one-line web-asset build-tool patch](reproducible-web-assets.patch)
 sets gzip's timestamp to zero before compression. The pinned upstream generator
 otherwise embeds the current time under Python 3.11, even with
