@@ -35,7 +35,7 @@ esptool>=5.7.0,<6
 bitstring<5
 
 # IDFCI-13852
-esp-coredump~=1.18
+esp-coredump~=1.19
 
 esp-idf-kconfig>=3.2.0,<4.0.0
 
