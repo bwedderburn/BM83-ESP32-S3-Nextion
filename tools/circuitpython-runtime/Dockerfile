@@ -1,4 +1,4 @@
-# Supported host for cryptography 50: Intel macOS wheels were removed in 49.
+# Supported host for cryptography: Intel macOS wheels were removed in 49.
 # Resolve the official Python tag once, then keep the immutable base digest.
 FROM --platform=linux/amd64 python@sha256:84fa927127b46670e768371d1ad1be271d57ba93a6fbb3479045c7c6c452432f
 

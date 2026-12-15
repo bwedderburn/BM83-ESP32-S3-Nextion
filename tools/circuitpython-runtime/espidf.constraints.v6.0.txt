@@ -14,9 +14,9 @@ pyserial>=3.3
 # Only binary for cryptography is here to make it work on ARMv7 architecture
 # We do have cryptography binary on https://dl.espressif.com/pypi for ARM
 # On https://pypi.org/ are no ARM binaries as standard now
-# Security override for this isolated host build; validated against pinned IDF tools.
+# Security override for this isolated host build; verify against the pinned IDF tools.
 # cryptography 49+ requires a supported Linux/ARM macOS host, not Intel macOS.
-cryptography>=50.0.2,<50.1
+cryptography>=51.0.1,<51.1
 --only-binary cryptography
 
 # pyparsing: Min version was set based on https://github.com/pyparsing/pyparsing/issues/482

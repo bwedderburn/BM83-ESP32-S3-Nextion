@@ -1,6 +1,6 @@
 # Secure isolated CircuitPython runtime build
 
-The active recipe uses **cryptography 50.0.2** on **Linux amd64**, with Python
+The active recipe uses **cryptography 51.0.1** on **Linux amd64**, with Python
 3.11.18, pinned CMake 3.30.9, Ninja package 1.13.2 and the official
 `esp-15.2.0_20251204` target toolchain. cryptography 49 removed Intel macOS
 support/wheels, so this recipe runs in a local Linux container on the Intel Mac.
