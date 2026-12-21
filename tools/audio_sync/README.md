@@ -1,9 +1,11 @@
 # BM83 wireless speaker feasibility · Phase 2
 
-This is an **offline experiment**. Run it on the host from the repository root.
+For the separate Windows loopback sender, CrowPanel overlay and acoustic tests, see [Wi-Fi stages A and B](wifi/README.md).
+
+Phase 2 is an **offline experiment**. Run it on the host from the repository root.
 It has no connection to either firmware entry point, GPIO, radio, speaker or
 flash tool. The existing direct BM83 path to the two parallel DACs stays in
-place. There is no deployable wireless speaker in this directory.
+place. Phase 2 provides no deployable wireless speaker.
 
 ## Reproduce the checks
 
