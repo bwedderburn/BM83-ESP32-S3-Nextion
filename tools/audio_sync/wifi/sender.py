@@ -165,6 +165,11 @@ def tone(seconds, settings, factory=link_factory):
 class Relay:
     """Bound pending audio and use a new session after any input gap."""
 
+    max_pending = 2
+
+    def next_deadline(self, now):
+        return now + .008
+
     def __init__(self, settings, factory=link_factory):
         settings.validate()
         self.open = lambda: factory(settings.host, settings.key, settings.delay)
@@ -217,7 +222,7 @@ class Relay:
             self.pending.extend(blocks)
         else:
             raise CaptureError("Windows audio did not drain in time. Restart the sender.")
-        if len(self.pending) > 2:
+        if len(self.pending) > self.max_pending:
             newest = self.pending[-1]
             self.pending.pop()
             self.gap(source)
@@ -251,7 +256,7 @@ class Relay:
         if not stopped():
             self.link.send_after_tick(self.trim.apply(audio))
             self.had_audio = True
-            self.next_send = now + .008
+            self.next_send = self.next_deadline(now)
 
     def snapshot(self):
         report = dict(source=self.state, peak=self.peak, restarts=self.restarts, dropped=self.dropped, **metrics(self.link))

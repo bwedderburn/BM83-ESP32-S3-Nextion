@@ -99,6 +99,22 @@ class LeveledLink(Link):
             super().send_after_tick(self.leveler.apply(mono))
 
 
+class MirrorRelay(Relay):
+    """Absorb short Windows batches without resetting the receiver."""
+
+    max_pending = 4  # 40 ms. Stall and discontinuity checks still apply.
+
+    def next_deadline(self, now):
+        # Keep the 10 ms source clock. Charging every late wakeup to the
+        # next block grows the queue even with steady WASAPI input.
+        # Allow a bounded correction, with at most one block per poll.
+        if not self.next_send:
+            return now + .010
+        # Recover one millisecond per queued block after repeated late wakes.
+        interval = .009 if self.pending else .010
+        return max(self.next_send + interval, now + .005)
+
+
 class Mirror:
     """One owner of WASAPI and BWA1, with bounded queues in sender.Relay."""
 
@@ -108,7 +124,7 @@ class Mirror:
 
     def session(self):
         self.report("waiting for panel")
-        relay = Relay(self.settings, LeveledLink)
+        relay = MirrorRelay(self.settings, LeveledLink)
         try:
             while not self.stopped():
                 current = relay.link
@@ -131,6 +147,13 @@ class Mirror:
             relay.close()
 
     def pump(self, source, relay):
+        # Relay can renew its link in place after an input gap. Reset capture
+        # timing and trim so time spent waiting for the new peer's response
+        # cannot trigger another restart when WASAPI reopens.
+        relay.last_poll = None
+        relay.next_send = 0
+        relay.had_audio = False
+        relay.gap(source)
         due = 0
         while not self.stopped() and relay.link.connected:
             now = time.monotonic()
@@ -138,7 +161,7 @@ class Mirror:
             if now >= due and relay.link.connected:
                 self.report("linked", **relay.snapshot())
                 due = now + 1
-            time.sleep(.002)
+            time.sleep(.001)
 
     def run(self):
         while not self.stopped():

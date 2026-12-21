@@ -16,7 +16,7 @@ else:
     import overlay
 
 
-def stage(directory, key_file):
+def stage(directory, key_file, *, display_12mhz=False):
     out = overlay.external(directory)
     key_path = overlay.external(key_file)
     if out.exists() or key_path.stat().st_size not in (64, 65, 66):
@@ -29,6 +29,12 @@ def stage(directory, key_file):
         raise ValueError("Invalid pairing key")
     files = overlay.stock("    -DBWA_V3_SHARED=1\n")
     replace = overlay.replace
+    if display_12mhz:
+        # B9 is a one-variable display experiment. Leave B8 and stock alone.
+        display = "src/display_init.cpp"
+        files[display] = replace(files[display].decode("utf8"),
+                                 "cfg.freq_write  = 15000000;",
+                                 "cfg.freq_write  = 12000000;").encode("utf8")
     # Keep the paired app inside the original sector envelope. The app's
     # rlog heartbeats and transport diagnostics use their own log path.
     files["platformio.ini"] = replace(files["platformio.ini"].decode(),
@@ -51,7 +57,7 @@ def stage(directory, key_file):
     main = replace(main, "    // Start on USB timings: battery timings need a plug/unplug step as\n"
                    '    // evidence (battery.cpp), because a wrongly "on battery" remote would\n'
                    "    // light-sleep behind the BOOT button.\n    screen_set_battery_mode(false);",
-                   "    // Use the shorter timeouts until explicit USB-only confirmation.\n"
+                   "    // Use the shorter timeouts until explicit USB-C power confirmation.\n"
                    "    screen_set_battery_mode(true);")
     main = replace(main, '    rlog("[power] USB timings until a plug/unplug step shows the supply "\n'
                    '         "(dim after %lus, light sleep %s)",\n'
@@ -108,5 +114,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--key-file", required=True, type=Path)
+    parser.add_argument("--display-12mhz", action="store_true",
+                        help="Stage the B9 display experiment (default B8 uses 15 MHz)")
     opts = parser.parse_args()
-    stage(opts.directory, opts.key_file)
+    stage(opts.directory, opts.key_file, display_12mhz=opts.display_12mhz)

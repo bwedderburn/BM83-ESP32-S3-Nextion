@@ -85,7 +85,7 @@ static void tick() {
         fault ? "Speaker stopped. Check output." :
         power.monitoring() ? (gauge.fresh(now) ? "Battery fitted. Audio locked." :
                                                  "Battery unavailable. Audio off.") :
-        !adc_owned() ? (playing ? "Playing  /  USB only" : "Switching audio") :
+        !adc_owned() ? (playing ? "Playing  /  Keep USB-C connected" : "Switching audio") :
         !permit ? "Confirm power below" :
         !requested ? "Off" :
         muted || !volume ? "Muted" :
@@ -108,7 +108,7 @@ static void click(lv_event_t *event) {
     if (b == show) lv_obj_clear_flag(pane, LV_OBJ_FLAG_HIDDEN);
     if (b == back) lv_obj_add_flag(pane, LV_OBJ_FLAG_HIDDEN);
     if (b == usb && stopped && !fault) {
-        power.confirm_usb_no_cell();
+        power.confirm_usb_power();
         invalidate();
     }
     if (b == cell && stopped && !fault && power.can_select_cell()) {
@@ -157,9 +157,9 @@ static void build(lv_obj_t *settings) {
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
     plus = button(pane, LV_SYMBOL_PLUS, 402, 123, 94, 64);
     mute = button(pane, "Mute", 518, 123, 175, 64);
-    make_label(pane, "Confirm power for this session. Listen requires USB power with the battery unplugged.",
+    make_label(pane, "For audio, keep USB-C connected. Battery may stay fitted. Gauge off until restart.",
                0, 199, &lv_font_montserrat_16, 0xBAC7D3);
-    usb = button(pane, "USB only / No battery", 0, 230, 360, 60);
+    usb = button(pane, "USB-C connected / Speaker", 0, 230, 360, 60);
     cell = button(pane, "Battery fitted / Gauge only", 374, 230, 372, 60);
     invalidate();
     show_level();

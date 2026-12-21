@@ -2,19 +2,19 @@
 #include <stdint.h>
 
 namespace panel_speaker {
-// V3 has no cell-presence signal. Even stable readings around 4.1 V
-// cannot establish cell presence. Never infer permission from the ADC.
-// A session that could have clocked the amp cannot later claim a live cell.
+// V3 cannot detect USB power or cell presence. The user confirms USB-C
+// power for this session, with or without a battery. Once selected, the
+// shared pad stays unavailable for gauge readings until the next boot.
 class PowerChoice {
 public:
-    bool monitoring() const { return cell_; }
+    bool monitoring() const { return monitoring_; }
     bool listening_allowed() const { return usb_; }
-    bool can_select_cell() const { return !cell_ && !usb_ && !used_usb_; }
-    void confirm_cell() { if (can_select_cell()) cell_ = true; }
-    void confirm_usb_no_cell() { if (!cell_) usb_ = used_usb_ = true; }
+    bool can_select_cell() const { return !monitoring_ && !used_usb_; }
+    void confirm_cell() { if (can_select_cell()) monitoring_ = true; }
+    void confirm_usb_power() { if (!monitoring_) usb_ = used_usb_ = true; }
     void stop() { usb_ = false; }
 private:
-    bool cell_ = false, usb_ = false, used_usb_ = false;
+    bool monitoring_ = false, usb_ = false, used_usb_ = false;
 };
 
 // The sender does not raise blocks at or below this floor.

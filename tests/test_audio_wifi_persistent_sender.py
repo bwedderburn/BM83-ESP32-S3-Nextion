@@ -242,6 +242,66 @@ def test_gap_keeps_replacement_probe_without_full_retry(monkeypatch):
     assert old.closed and fresh.closed
 
 
+class VirtualClock:
+    ms = 0
+
+    def monotonic(self):
+        return self.ms / 1000
+
+    def sleep(self, seconds):
+        self.ms += round(seconds * 1000)
+
+
+@pytest.mark.parametrize("ack_ms", [1, 3, 10, 50, 100])
+def test_real_relay_resumes_after_capture_gap_and_delayed_probe(monkeypatch, ack_ms):
+    """An ACK after the 40 ms wait must not trigger a second gap on the new stream."""
+    links = []
+    clock = VirtualClock()
+
+    class Peer(FakeLink):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.ack_due = clock.ms + ack_ms
+            links.append(self)
+
+        def tick(self):
+            if clock.ms >= self.ack_due:
+                self.connected = True
+                self.epoch = len(links)
+
+        def send_after_tick(self, packet):
+            if self.connected:
+                self.packets.append(packet)
+                self.sent += 1
+
+    class Source(FakeSource):
+        due = 0
+
+        def read(self):
+            if clock.ms < self.due or 160 <= clock.ms < 250:
+                return []
+            self.due = clock.ms + 10
+            self.packets += 1
+            sample = self.sample if clock.ms < 160 else -self.sample
+            return self.converter.feed(pcm(sample), 480)
+
+    @contextmanager
+    def source():
+        assert links[-1].connected
+        yield Source("original", 512)
+
+    monkeypatch.setattr(ps, "time", clock)
+    monkeypatch.setattr(ps, "loopback", source)
+    monkeypatch.setattr(ps, "LeveledLink", Peer)
+    settings = ps.Settings("192.168.1.10", "synthetic", 150, 100, 1)
+    ps.Mirror(settings, lambda: clock.ms >= 1000, Mock()).run()
+    assert len(links) == 2
+    assert all(peer.closed for peer in links)
+    assert links[0].sent > 0 and links[1].sent >= 60
+    assert links[1].packets[0] == bytes(96) + pcm(-512)[:-96]
+    assert links[1].packets[-1] == pcm(-512)
+
+
 def test_network_error_uses_bounded_retry_and_honors_stop(monkeypatch):
     settings = ps.Settings("192.168.1.10", "synthetic", 150, 100)
     report, connect = Mock(), Mock(side_effect=OSError("private diagnostic"))
@@ -259,3 +319,79 @@ def test_stop_requests_exit_without_killing_a_process(tmp_path):
     assert (tmp_path / "stop").exists()
     ctrl = ps.Control(tmp_path)
     assert not ctrl.stopped()
+
+
+@pytest.mark.parametrize("poll_us,batch", [(2550, 1), (3600, 1), (2550, 3)])
+def test_absolute_cadence_and_short_batches(poll_us, batch):
+    # The engine generates packets on its own clock, regardless of Python wakeups.
+    sent_at = []
+    class Peer(FakeLink):
+        def send_after_tick(self, packet):
+            sent_at.append(now)
+            self.sent += 1
+
+    class Engine(FakeSource):
+        def read(self):
+            if self.packets >= 999 or now < (self.packets // batch) * batch * 10000:
+                return []
+            self.packets += 1
+            return [pcm(self.packets)]
+
+    engine = Engine("example", 1)
+    relay = ps.MirrorRelay(ps.Settings("127.0.0.1", "synthetic", 150, 100), Peer)
+    for now in range(0, 10_010_000, poll_us):
+        relay.step(engine, 1000 + now / 1e6, lambda: False)
+    assert (len(sent_at), relay.restarts, relay.dropped) == (999, 0, 0)
+    assert min(b - a for a, b in zip(sent_at, sent_at[1:])) >= 5000
+    assert max(abs(timestamp - n * 10000) for n, timestamp in enumerate(sent_at)) < 30000
+
+
+def test_persistent_bounded_queue_and_real_gap_still_reset():
+    class Peer(FakeLink):
+        def send_after_tick(self, packet):
+            self.sent += 1
+
+    class Engine(FakeSource):
+        count = 1
+
+        def read(self):
+            count, self.count = self.count, 0
+            self.packets += count
+            return [pcm(400)] * count
+
+    engine = Engine("example", 1)
+    relay = ps.MirrorRelay(ps.Settings("127.0.0.1", "synthetic", 150, 100), Peer)
+    relay.step(engine, 0, lambda: False)
+    engine.count = 5
+    relay.step(engine, .025, lambda: False)
+    assert (relay.dropped, relay.restarts) == (4, 1)
+    engine.count = 1
+    relay.step(engine, .080, lambda: False)
+    assert not relay.pending and relay.dropped == 5
+    engine.count = 1
+    relay.step(engine, .090, lambda: False)
+    assert relay.restarts == 2
+
+
+@pytest.mark.parametrize("period_us,late_us,seconds", [(10000, 16000, 15), (10000, 25000, 15), (9999, 0, 450)])
+def test_sender_recovers_phase_after_late_wakeups_and_clock_drift(period_us, late_us, seconds):
+    class Peer(FakeLink):
+        def send_after_tick(self, packet):
+            self.sent += 1
+
+    class Engine(FakeSource):
+        def read(self):
+            if now < self.packets * period_us:
+                return []
+            self.packets += 1
+            return [block]
+
+    block = pcm(500)
+    source = Engine("example", 500)
+    relay = ps.MirrorRelay(ps.Settings("127.0.0.1", "synthetic", 150, 100), Peer)
+    for now in range(0, seconds * 1_000_000, 1000 if late_us else 2500):
+        if 0 < now % 1_000_000 < late_us:
+            continue
+        relay.step(source, 1000 + now / 1e6, lambda: False)
+    assert relay.restarts == relay.dropped == 0
+    assert source.packets - 1 <= relay.link.sent <= source.packets

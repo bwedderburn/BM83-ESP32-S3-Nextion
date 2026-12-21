@@ -1,3 +1,4 @@
+#include "../panel/v3/audio.h"
 #include "../panel/v3/power_guard.h"
 #include <assert.h>
 #include <limits.h>
@@ -15,27 +16,53 @@ static void warm(Gauge &g, uint32_t start, int pct = 90, float v = 4.09f) {
 }
 
 int main() {
+    PadControl pad;
+    assert(pad.adc_owned() && !pad.grant() && !pad.claim(false));
+    assert(!pad.claim(true) && pad.wants() && pad.adc_owned());
+    assert(!pad.claim(false) && !pad.wants() && !pad.grant());
+    // Single audible block, UI grant, then silence before worker claim.
+    assert(!pad.claim(true) && pad.grant() && !pad.adc_owned());
+    assert(!pad.claim(false) && !pad.streaming());
+    assert(pad.take_release() && pad.adc_owned() && !pad.take_release());
+    // Rejoin and then ask to stop. ADC stays disabled until cleanup.
+    assert(!pad.claim(true) && pad.grant() && pad.claim(true) && pad.streaming());
+    pad.revoke();
+    assert(pad.stopping() && !pad.adc_owned() && !pad.take_release());
+    pad.finish(true);
+    assert(pad.take_release() && pad.adc_owned());
+    assert(!pad.claim(true) && pad.grant() && pad.claim(true));
+    pad.revoke();
+    pad.finish(false);
+    pad.revoke();
+    assert(pad.unsafe() && !pad.take_release() && !pad.claim(true) && !pad.adc_owned());
+    assert(!render_stalled(139,100) && render_stalled(140,100));
+    assert(!render_stalled(4,UINT32_MAX-10) && render_stalled(30,UINT32_MAX-10));
+
     // Model a plausible reading with no confirmed cell or supply.
     PowerChoice choice;
     Gauge phantom;
     assert(!choice.listening_allowed() && !choice.monitoring());
     warm(phantom, 0, 100, 4.049f);
     assert(phantom.fresh(2000) && !choice.listening_allowed() && !choice.monitoring());
-    choice.confirm_usb_no_cell();
-    assert(choice.listening_allowed() && !choice.monitoring());
+    // Confirming USB-C power makes no assertion about an attached battery.
+    choice.confirm_usb_power();
+    assert(choice.listening_allowed() && !choice.monitoring() && !choice.can_select_cell());
     choice.confirm_cell();
     assert(!choice.monitoring());
     choice.stop();
     choice.confirm_cell();
     assert(!choice.listening_allowed() && !choice.monitoring());
-    choice.confirm_usb_no_cell();
-    assert(choice.listening_allowed());
-    PowerChoice with_cell;
-    with_cell.confirm_cell();
-    with_cell.confirm_usb_no_cell();
-    assert(with_cell.monitoring() && !with_cell.listening_allowed());
-    with_cell.stop();
-    assert(with_cell.monitoring());
+    assert(!choice.can_select_cell());
+    choice.confirm_usb_power();
+    assert(choice.listening_allowed() && !choice.monitoring() && !choice.can_select_cell());
+    // Only a fresh boot restores the choice to monitor the attached battery.
+    PowerChoice gauge_boot;
+    assert(gauge_boot.can_select_cell() && !gauge_boot.listening_allowed());
+    gauge_boot.confirm_cell();
+    gauge_boot.confirm_usb_power();
+    assert(gauge_boot.monitoring() && !gauge_boot.listening_allowed());
+    gauge_boot.stop();
+    assert(gauge_boot.monitoring() && !gauge_boot.listening_allowed());
     for (int x = -32; x <= 32; ++x) assert(!audible_sample(x));
     assert(audible_sample(-33) && audible_sample(33));
     // Same board, clocks parked and released, before/after I2S.

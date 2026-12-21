@@ -24,10 +24,8 @@ namespace panel_speaker {
 namespace {
 constexpr gpio_num_t Data = GPIO_NUM_17, Clock = GPIO_NUM_42, Word = GPIO_NUM_18;
 constexpr i2s_port_t Port = I2S_NUM_0;
-enum class Pad : uint8_t { Adc, Offered, Audio, Stopping, Released, Unsafe };
-std::atomic<Pad> pad{Pad::Adc};
+PadControl pad;
 std::atomic<uint32_t> command{0}, idle{0}, refreshed{0}, level{0};
-std::atomic<bool> wants{false};
 std::atomic<State> state{State::Off};
 bool created = false;
 
@@ -77,9 +75,8 @@ struct Worker {
     }
 
     bool release() {
-        wants.store(false);
-        if (pad.load() == Pad::Offered) revoke();
-        if (pad.load() != Pad::Audio && pad.load() != Pad::Stopping) return true;
+        pad.revoke();
+        if (!pad.stopping()) return !pad.unsafe();
         bool ok = true;
         if (installed) {
             // Flush the tail, halt the peripheral and leave all three pads
@@ -93,19 +90,22 @@ struct Worker {
         ok &= floating(Clock);
         ok &= floating(Word);
         ok &= floating(Data);
-        pad.store(ok ? Pad::Released : Pad::Unsafe);
+        pad.finish(ok);
         return ok;
     }
 
     bool valid(uint32_t id) {
-        return current(id) && pad.load() == Pad::Audio && level.load() > 0;
+        return current(id) && pad.streaming() && level.load() > 0;
     }
 
     bool stream(uint32_t id) {
         if (!rx.begin(bwa_key)) return false;
-        uint32_t next = millis();
+        uint32_t next = millis(), last_render = next;
         while (current(id)) {
             rx.poll();
+            const uint32_t now = millis();
+            if (render_stalled(now, last_render)) break;
+            last_render = now;
             rx.render(mono);
             bool signal = false;
             if (rx.playing()) {
@@ -113,16 +113,13 @@ struct Worker {
             }
             if (!installed) {
                 // Neither Wi-Fi, probes, nor silence request the ADC pad.
-                wants.store(signal && level.load() > 0);
-                Pad expected = Pad::Offered;
-                if (!wants.load() || !pad.compare_exchange_strong(expected, Pad::Audio)) {
+                if (!pad.claim(signal && level.load() > 0)) {
                     next += 10;
                     const int32_t left = int32_t(next - millis());
                     if (left < 0 || left > 10) next = millis();
                     vTaskDelay(pdMS_TO_TICKS(left > 0 && left <= 10 ? left : 1));
                     continue;
                 }
-                wants.store(false);
                 if (!valid(id)) break;
                 if (!open()) return false;
             }
@@ -130,7 +127,7 @@ struct Worker {
             if (!valid(id) || millis() - last_signal >= 600) break;
             gain.scale(mono, level.load());
             for (unsigned offset = 0; offset < 480; offset += 120) {
-                if (!valid(id)) return true;
+                if (!valid(id) || render_stalled(millis(), last_render)) return true;
                 if (offset) rx.poll();
                 for (unsigned j = 0; j < 120; ++j)
                     stereo[2*j] = stereo[2*j+1] = mono[offset+j];
@@ -167,22 +164,10 @@ void run(void *) {
 }
 } // namespace
 
-bool offer() {
-    if (!wants.load() || pad.load() != Pad::Adc) return false;
-    pad.store(Pad::Offered);
-    return true;
-}
-void revoke() {
-    Pad p = Pad::Offered;
-    if (pad.compare_exchange_strong(p, Pad::Released)) return;
-    p = Pad::Audio;
-    pad.compare_exchange_strong(p, Pad::Stopping);
-}
-bool take_release() {
-    Pad p = Pad::Released;
-    return pad.compare_exchange_strong(p, Pad::Adc);
-}
-bool adc_owned() { return pad.load() == Pad::Adc; }
+bool offer() { return pad.grant(); }
+void revoke() { pad.revoke(); }
+bool take_release() { return pad.take_release(); }
+bool adc_owned() { return pad.adc_owned(); }
 
 Status tick(bool request, uint32_t network, unsigned volume) {
     static uint32_t generation = 0;
@@ -199,8 +184,8 @@ Status tick(bool request, uint32_t network, unsigned volume) {
     if (request != bool(id & 1)) command.store(++id);
     else if (request && generation != network) { id += 2; command.store(id); }
     generation = network;
-    const bool unsafe = pad.load() == Pad::Unsafe;
-    return {unsafe ? State::Fault : state.load(), wants.load(),
+    const bool unsafe = pad.unsafe();
+    return {unsafe ? State::Fault : state.load(), pad.wants(),
             !unsafe && !(id & 1) && idle.load() == id && adc_owned()};
 }
 } // namespace panel_speaker
