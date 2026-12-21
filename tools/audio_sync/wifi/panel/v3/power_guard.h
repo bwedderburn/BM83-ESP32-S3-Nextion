@@ -2,8 +2,8 @@
 #include <stdint.h>
 
 namespace panel_speaker {
-// V3 has no cell-presence signal. An open battery connector can still
-// produce a stable ~4.1 V reading from USB. Never infer permission from ADC.
+// V3 has no cell-presence signal. Even stable readings around 4.1 V
+// cannot establish cell presence. Never infer permission from the ADC.
 // A session that could have clocked the amp cannot later claim a live cell.
 class PowerChoice {
 public:

@@ -15,7 +15,7 @@ static void warm(Gauge &g, uint32_t start, int pct = 90, float v = 4.09f) {
 }
 
 int main() {
-    // The panel reported 100% and both supply labels on USB with no cell.
+    // Model a plausible reading with no confirmed cell or supply.
     PowerChoice choice;
     Gauge phantom;
     assert(!choice.listening_allowed() && !choice.monitoring());

@@ -8,12 +8,13 @@ program a device, change the stock application or enable startup.
 ## Power and audio limits
 
 GPIO17 serves as both ADC input and amplifier data. BCLK is GPIO42 and WS is
-GPIO18. The charger status pin has no connection to the MCU. A USB-powered
-panel with the battery disconnected reported around 4.1 V, 100% and even
-a change to battery power. A voltage or a loading check cannot detect a cell.
-After I²S in a separate RAM diagnostic the ADC readings also depended on
-the state of the audio pins. Software-only recovery with a cell attached
-has yet to be established.
+GPIO18. The charger status pin has no connection to the MCU. The stock app
+reported around 4.1 V, 100% and even a change in inferred power source.
+The battery connection during individual historical trials is uncertain.
+Those reports establish neither cell presence nor battery-only operation.
+A separate RAM diagnostic observed a change in GPIO17 readings after I²S.
+The clock loading check can reject suspect readings. It cannot establish
+cell presence or software-only recovery with a battery attached.
 
 At startup the gauge reads **Unavailable** and the speaker is off. The
 power choices under **Settings → Speaker** are manual declarations. Leave
