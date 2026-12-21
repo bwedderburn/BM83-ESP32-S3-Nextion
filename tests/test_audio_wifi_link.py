@@ -10,7 +10,7 @@ import sys
 import pytest
 
 pytest.importorskip("cryptography.hazmat.primitives.ciphers.aead")
-from tools.audio_sync.wifi import link
+from tools.audio_sync.wifi import link  # noqa: E402
 
 TESTS = Path(__file__).resolve().parents[1] / "tools/audio_sync/wifi/tests"
 ZERO = bytes(960)
@@ -113,7 +113,7 @@ def test_wait_for_authenticated_current_reply_and_expire(sender):
 
 
 @pytest.fixture(scope="module")
-def binary(tmp_path_factory):
+def binary(tmp_path_factory, request):
     if sys.platform != "linux" or not shutil.which("g++"):
         pytest.skip("requires Linux host with g++ and mbedTLS 2.x")
     found = subprocess.run(["g++", "-E", "-x", "c++", "-"], capture_output=True,
@@ -122,7 +122,8 @@ def binary(tmp_path_factory):
         pytest.skip("install libmbedtls-dev for the cross-language receiver test")
     output = tmp_path_factory.mktemp("rx") / "receiver"
     subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra", "-Werror", "-O2",
-                    str(TESTS / "receiver.cpp"), "-lmbedcrypto", "-o", str(output)], check=True)
+                    *getattr(request, "param", ()), str(TESTS / "receiver.cpp"),
+                    "-lmbedcrypto", "-o", str(output)], check=True)
     return output
 
 
@@ -212,3 +213,34 @@ def test_receiver_restart_rejects_old_pcm_and_recovers(sender, key, binary):
             tx.send(SIGNAL)
             new(4, io.outbox.pop())
         assert new(5) != ZERO
+
+
+@pytest.mark.parametrize("binary", [("-DBWA_V3_SHARED=1",)], indirect=True)
+def test_shared_speaker_receives_leveled_pcm(key, binary, monkeypatch):
+    from tools.audio_sync.wifi.persistent_sender import LeveledLink
+
+    io = Datagram()
+    now = [0.]
+    monkeypatch.setattr(link.socket, "socket", lambda *args: io)
+    monkeypatch.setattr(link, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    tx = LeveledLink(TARGET[0], key, 150)
+    quiet = struct.pack("<480h", *([298, -298] * 240))
+    with receiver(binary, key) as rx:
+        tx.tick()
+        io.inbox.append((rx(0, io.outbox.pop()), TARGET))
+        peaks = []
+        for i in range(200):
+            now[0] = (i + 1) * .01
+            tx.send(quiet)
+            while io.outbox:
+                reply = rx((i + 1) * 10, io.outbox.pop(0))
+                if reply:
+                    io.inbox.append((reply, TARGET))
+            pcm = rx((i + 1) * 10)
+            peaks.append(max(map(abs, struct.unpack("<480h", pcm))))
+        assert not any(peaks[:14])
+        assert tx.playing and tx.underruns == 0
+        assert min(peaks[-20:]) == max(peaks) == 298 * 32
+        tx.close()
+        rx(2001, io.outbox.pop())
+        assert rx(2002) == ZERO

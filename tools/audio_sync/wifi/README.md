@@ -6,7 +6,13 @@ Only the extra copy goes to the CrowPanel, using encrypted unicast UDP. This
 path needs neither a DAC connection nor a change to the main ESP32-S3. A
 phone playing directly to the BM83 bypasses this sender.
 
-**Status** — Capture and host playback processing work. The two offline panel
+**Stock V3.0 wiring** — See the [V3 speaker candidate](panel/v3/README.md)
+for the separate Windows sender, local panel volume and power restrictions.
+It requires manual confirmation of USB power with the cell physically
+disconnected. Battery-powered listening remains blocked. The isolated
+GPIO38 instructions below do not apply to that candidate.
+
+**Earlier prototype** — Capture and host playback processing work. The two offline panel
 builds keep the output locked. The stock panel has no receiver. Radio delivery,
 amplifier operation, battery accuracy under load, physical controls and
 speaker timing require a separate trial. No settings here automatically

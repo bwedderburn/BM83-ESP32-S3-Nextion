@@ -140,7 +140,12 @@ public:
                 const uint32_t ceiling = (left - 1) * (FadeIn / FadeOut);
                 if (gain_ > ceiling) gain_ = ceiling;
             }
+#if BWA_V3_SHARED
+            // The shared-pin build applies its own bounded, variable speaker gain.
+            mono[i] = int16_t(sample * int32_t(gain_) / int32_t(FadeIn));
+#else
             mono[i] = int16_t(sample * int32_t(gain_) / (16 * int32_t(FadeIn)));
+#endif
             if (gain_ < FadeIn) ++gain_;
             phase_ += advance;
             if (phase_ >= Packet) {
