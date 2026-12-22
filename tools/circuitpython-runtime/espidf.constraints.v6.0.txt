@@ -20,7 +20,7 @@ cryptography>=51.0.1,<51.1
 --only-binary cryptography
 
 # pyparsing: Min version was set based on https://github.com/pyparsing/pyparsing/issues/482
-pyparsing>=3.3.3,<3.4
+pyparsing>=3.3.4,<3.4
 
 # pyelftools
 
