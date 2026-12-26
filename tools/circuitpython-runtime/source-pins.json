@@ -35,7 +35,7 @@
     "cryptography": "51.0.1",
     "container_base": "python@sha256:84fa927127b46670e768371d1ad1be271d57ba93a6fbb3479045c7c6c452432f",
     "constraints_sha256": "c321edc08d01eec313e9eebc9bb15c03ec9d831a63e9a4389eaea0dc76531df6",
-    "requirements_sha256": "cc3a747223b60a9951d2181948390382d59385ef820c98c72c4f6de927ad090f",
+    "requirements_sha256": "7cc7ab12d3baba7b6ad88c24700d7c330910455a5d03f0f8faafd3c848fb14f1",
     "preserves_reference_sources_and_board_configuration": true
   },
   "runtime_patches": {
