@@ -70,6 +70,10 @@ The builder also omits ESP-IDF's optional Linux test dependency
 `dbus-python`. The version cap for Python 3.11 and later stays at
 Espressif's `dbus-python<1.3` (PR #219).
 
+The builder also omits the optional ESP-IDF MCP server. The pinned IDF imports
+`FastMCP` from `mcp.server.fastmcp`, which mcp 2.x removed, so the cap stays at
+Espressif's `mcp<2` (PR #228).
+
 The active SHA-256 hashes for `requirements-build.txt` and
 `espidf.constraints.v6.0.txt` are in `security_build` in
 [source-pins.json](source-pins.json).

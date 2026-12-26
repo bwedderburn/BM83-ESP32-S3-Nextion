@@ -24,6 +24,10 @@ updates:
       # ESP-IDF v6.0 constraints (protocolbuffers/protobuf#10075) and this recipe
       # does not install protobuf, so it moves with an ESP-IDF update, not PyPI.
       - dependency-name: "protobuf"
+      # The pinned ESP-IDF v6.0 tools import mcp.server.fastmcp, which mcp 2.x
+      # removed. This recipe does not install mcp, so keep the <2 cap until the
+      # pinned ESP-IDF supports 2.x.
+      - dependency-name: "mcp"
 
   - package-ecosystem: "pip"
     directory: "/"
